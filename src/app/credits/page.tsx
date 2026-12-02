@@ -1,0 +1,92 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+
+export const metadata: Metadata = {
+  title: "ক্রেডিট ও লাইসেন্স",
+  description: "লেখো যাদের কাজ ও ধারণার উপর দাঁড়িয়ে তৈরি — কৃতজ্ঞতা ও লাইসেন্স।",
+};
+
+export default function CreditsPage() {
+  return (
+    <div className="shell">
+      <article className="prose-page">
+        <span className="eyebrow">ওপেন সোর্স · MIT</span>
+        <h1>যাদের কাজের উপর দাঁড়িয়ে লেখো</h1>
+        <p>
+          লেখো কোনো বন্ধ সেবার ক্লোন নয়। এটি খোলা লাইব্রেরি, খোলা ফন্ট আর বাংলা কমিউনিটির প্রকাশিত কাজের উপরে
+          দাঁড়িয়ে তৈরি। নিচে প্রতিটি ঋণের নাম, কাজের ধরন ও লাইসেন্স।
+        </p>
+
+        <h2>অনুপ্রেরণা ও ফিচার-মানদণ্ড</h2>
+        <ul className="credit-list">
+          <li>
+            <b>SohojPDF</b> — TAX Consultant BD। PDF থেকে লেআউটসহ Word, ANSI/Bijoy মেরামত ও পাশাপাশি তুলনার
+            ধারণা এখান থেকেই। <a href="https://taxconsultant.com.bd/sohojpdf/" target="_blank" rel="noreferrer">taxconsultant.com.bd/sohojpdf</a>
+          </li>
+          <li>
+            <b>Kagoj.ai</b> — বাংলাদেশ সরকারের বাংলা ভাষা প্রযুক্তির প্ল্যাটফর্ম (EBLICT / Bangla.gov.bd)। OCR,
+            টেক্সট-টু-স্পিচ, স্পিচ-টু-টেক্সট, অনুবাদ ও ডাউনলোডযোগ্য আউটপুটের লক্ষ্য এখান থেকেই অনুপ্রাণিত।{" "}
+            <a href="https://kagoj.ai/" target="_blank" rel="noreferrer">kagoj.ai</a>
+          </li>
+          <li>
+            <b>Shothik</b>, <b>Borno OCR</b>, <b>Kotha</b> ও <b>Uccaron</b> — বাংলা বানান/ব্যাকরণ, OCR, স্পিচ ও
+            ভয়েসের রেফারেন্স। <a href="https://bangla.gov.bd/" target="_blank" rel="noreferrer">bangla.gov.bd</a>
+          </li>
+          <li>
+            <b>doclu</b> — স্টেপ-বাই-স্টেপ পাইপলাইন, পাতা-ভিত্তিক রিপোর্ট ও প্রুফ শিটের UI রেফারেন্স।{" "}
+            <a href="https://doclu.com/" target="_blank" rel="noreferrer">doclu.com</a>
+          </li>
+          <li>
+            <b>Gemini</b> — ব্যবহারকারীর অভিজ্ঞতায় উল্লিখিত ফরম্যাট-নির্বিশেষে রূপান্তরের মানদণ্ড। এখানে কোনো
+            মডেল-এপিআই ব্যবহৃত হয়নি।
+          </li>
+        </ul>
+
+        <h2>সরাসরি ব্যবহৃত কোড</h2>
+        <ul className="credit-list">
+          <li>
+            <b>ansibangla</b> — Ragib Ahsan (MIT)। SutonnyMJ/Bijoy ANSI-এর গ্লিফ ম্যাপ, প্র-কার, রেফ ও ফলা
+            পুনর্বিন্যাসের অ্যালগরিদম এখান থেকে TypeScript-এ রূপান্তরিত।{" "}
+            <a href="https://github.com/ragib06/ansibangla" target="_blank" rel="noreferrer">github.com/ragib06/ansibangla</a>
+          </li>
+          <li>
+            <b>PDF.js</b> — Mozilla (Apache-2.0)। PDF-এর লেখার স্তর ও অবস্থান পড়া।
+          </li>
+          <li>
+            <b>docx</b> — Dolan Miu (MIT)। OOXML Word ফাইল তৈরি।
+          </li>
+          <li>
+            <b>Next.js</b> ও <b>React</b> (MIT), <b>Tailwind CSS</b> (MIT), <b>Lucide</b> (ISC),{" "}
+            <b>Node.js built-in SQLite</b> (MIT), <b>Zod</b> (MIT)।
+          </li>
+          <li>
+            <b>Tiro Bangla</b> ও <b>Hind Siliguri</b> — Google Fonts, SIL Open Font License। পরীক্ষার ফন্ট হিসেবে{" "}
+            <b>Noto Serif Bengali</b> (OFL)।
+          </li>
+        </ul>
+
+        <h2>লাইসেন্স</h2>
+        <p>
+          লেখোর নিজের কোড MIT লাইসেন্সে প্রকাশিত — ব্যবহার, পরিবর্তন ও পুনঃবিতরণ অবাধ, কপিরাইট নোট রাখলে। ব্যবহৃত
+          লাইব্রেরিগুলোর নিজস্ব লাইসেন্স অপরিবর্তিত। SohojPDF বা Kagoj.ai-এর কোনো সোর্স কোড এখানে নেই; তাদের নাম
+          কৃতজ্ঞতা ও প্রোডাক্ট-রেফারেন্স হিসেবে উল্লেখ করা হয়েছে। সোর্স ও সম্পূর্ণ লাইসেন্স তালিকা:{" "}
+          <a href="https://github.com/ayonroy09/lekho" target="_blank" rel="noreferrer">
+            github.com/ayonroy09/lekho
+          </a>।
+        </p>
+
+        <h2>অবদান</h2>
+        <p>
+          বাংলা PDF-এর নতুন নমুনা, ভাঙা যুক্তাক্ষরের রিপোর্ট, নতুন ফন্ট বা OCR ও বানান পরীক্ষার কাজ — সবই স্বাগত।
+          প্রথম ধাপের ফোকাস: লেখার স্তরসহ PDF-কে বিশ্বাসযোগ্যভাবে Word বানানো।
+        </p>
+
+        <p style={{ marginTop: 28 }}>
+          <Link className="btn btn--primary btn--small" href="/">
+            স্টুডিওতে ফিরুন
+          </Link>
+        </p>
+      </article>
+    </div>
+  );
+}

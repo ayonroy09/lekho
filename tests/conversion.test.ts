@@ -1,0 +1,55 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import JSZip from "jszip";
+import { convertPdf } from "@/lib/conversion";
+
+const fixture = readFileSync("tests/fixtures/bangla-sample.pdf");
+
+async function documentXml(buffer: Buffer): Promise<string> {
+  const zip = await JSZip.loadAsync(buffer);
+  const xml = await zip.file("word/document.xml")?.async("string");
+  if (!xml) throw new Error("document.xml missing");
+  return xml;
+}
+
+describe("PDF -> DOCX conversion", () => {
+  it("keeps Bengali text, conjuncts and a table in a real .docx", async () => {
+    const result = await convertPdf("bangla-sample.pdf", fixture, { source: "auto" });
+    const xml = await documentXml(result.docx);
+
+    expect(xml).toMatch(/<w:document/);
+    expect(xml).toContain("সমাচার দিবস");
+    expect(xml).toContain("সংযুক্ত অক্ষর: ক্ষ, জ্ঞ, ত্র, দ্ধ, ষ্ণ, হ্ম।");
+    expect(xml).toMatch(/<w:tbl>/);
+    expect(xml).toContain("রফিকুল ইসলাম");
+    expect(xml).toMatch(/w:cs="Nirmala UI"/);
+    expect(result.stats.pages).toBe(2);
+    expect(result.stats.tables).toBeGreaterThanOrEqual(1);
+    expect(result.source).toBe("unicode");
+  });
+
+  it("writes page structure that matches the Word file", async () => {
+    const result = await convertPdf("bangla-sample.pdf", fixture, { source: "auto" });
+    const firstPage = result.report.pages[0];
+    const kinds = firstPage.blocks?.map((block) => block.kind);
+    expect(kinds).toContain("heading");
+    expect(kinds).toContain("table");
+    const table = firstPage.blocks?.find((block) => block.kind === "table");
+    expect(table && table.kind === "table" ? table.rows[0].join(" ") : "").toContain("নাম");
+  });
+
+  it("reports a page-level quality for every page", async () => {
+    const result = await convertPdf("bangla-sample.pdf", fixture, { source: "auto" });
+    expect(result.report.pages).toHaveLength(2);
+    expect(result.report.pages.every((page) => page.quality === "clean")).toBe(true);
+    expect(result.pages[0].text.length).toBeGreaterThan(10);
+    expect(result.report.timings.totalMs).toBeGreaterThan(0);
+  });
+
+  it("refuses a PDF with no text layer instead of inventing content", async () => {
+    const blank = readFileSync("tests/fixtures/blank.pdf");
+    await expect(convertPdf("blank.pdf", blank, { source: "auto" })).rejects.toMatchObject({
+      code: "NO_TEXT",
+    });
+  });
+});

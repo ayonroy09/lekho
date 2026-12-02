@@ -1,0 +1,170 @@
+import type { Align, ExtractedPage, TextLine } from "./extract";
+
+export type HeadingBlock = { kind: "heading"; text: string; level: 1 | 2; align: Align; size: number };
+export type ParagraphBlock = {
+  kind: "paragraph";
+  text: string;
+  align: Align;
+  size: number;
+  indent: number;
+  bold: boolean;
+  list: boolean;
+};
+export type TableBlock = {
+  kind: "table";
+  rows: string[][];
+  widths: number[];
+  header: boolean;
+  size: number;
+};
+export type Block = HeadingBlock | ParagraphBlock | TableBlock;
+
+const LIST_PREFIX = /^([•●▪◦*\-–—]|\(?[0-9০-৯]+[.)])\s+/;
+
+function bodySize(lines: TextLine[]): number {
+  const buckets = new Map<number, number>();
+  for (const line of lines) {
+    const key = Math.round(line.size * 2) / 2;
+    buckets.set(key, (buckets.get(key) ?? 0) + line.text.length);
+  }
+  let best = 10;
+  let weight = -1;
+  for (const [size, count] of buckets) {
+    if (count > weight) {
+      best = size;
+      weight = count;
+    }
+  }
+  return best;
+}
+
+function isRowCandidate(line: TextLine): boolean {
+  if (line.cells.length < 2 || line.cells.length > 7) return false;
+  if (line.text.length < 3 || line.text.length > 220) return false;
+  return line.cells.every((cell) => cell.text.length <= 90);
+}
+
+function compatibleRow(first: TextLine, next: TextLine): boolean {
+  if (next.cells.length !== first.cells.length) return false;
+  return first.cells.every((cell, index) => Math.abs(cell.x0 - next.cells[index].x0) <= 20);
+}
+
+export function buildBlocks(page: ExtractedPage): { blocks: Block[]; tables: number } {
+  const lines = page.lines;
+  const body = bodySize(lines);
+  const blocks: Block[] = [];
+  const tables = new Map<number, { end: number; block: TableBlock }>();
+
+  for (let index = 0; index < lines.length; index += 1) {
+    if (!isRowCandidate(lines[index])) continue;
+    const run = [index];
+    let cursor = index + 1;
+    while (cursor < lines.length && isRowCandidate(lines[cursor])) {
+      const previous = lines[run[run.length - 1]];
+      const candidate = lines[cursor];
+      const gap = previous.y - candidate.y;
+      if (!compatibleRow(lines[run[0]], candidate) || gap > Math.max(previous.size, candidate.size) * 3.4) break;
+      run.push(cursor);
+      cursor += 1;
+    }
+    if (run.length < 2) continue;
+
+    const rows = run.map((lineIndex) => lines[lineIndex].cells.map((cell) => cell.text));
+    const first = lines[run[0]];
+    const starts = first.cells.map((cell) => cell.x0);
+    const lastCell = first.cells[first.cells.length - 1];
+    const spansPage = starts[0] - page.left <= 14;
+    const tableRight = spansPage ? page.right : Math.max(lastCell.x1, ...first.cells.map((cell) => cell.x1)) + 18;
+    const edges = [...starts, Math.max(tableRight, lastCell.x1 + 12)];
+    const widths = edges.slice(1).map((edge, i) => Math.max(24, edge - edges[i]));
+    const averageCellLength = rows[0].reduce((sum, cell) => sum + cell.length, 0) / rows[0].length;
+
+    tables.set(index, {
+      end: run[run.length - 1],
+      block: {
+        kind: "table",
+        rows,
+        widths,
+        header: rows.length >= 3 && averageCellLength <= 30,
+        size: first.size,
+      },
+    });
+    index = run[run.length - 1];
+  }
+
+  let paragraph: ParagraphBlock | null = null;
+  const flush = () => {
+    if (paragraph) blocks.push(paragraph);
+    paragraph = null;
+  };
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const table = tables.get(index);
+    if (table) {
+      flush();
+      blocks.push(table.block);
+      index = table.end;
+      continue;
+    }
+
+    const line = lines[index];
+    if (line.text.trim().length === 0) continue;
+
+    const ratio = line.size / body;
+    const headingLevel: 1 | 2 | null =
+      line.text.length <= 110 && ratio >= 1.45 ? 1 : line.text.length <= 110 && ratio >= 1.16 ? 2 : null;
+
+    if (headingLevel) {
+      flush();
+      const previous = blocks[blocks.length - 1];
+      if (
+        previous?.kind === "heading" &&
+        previous.level === headingLevel &&
+        previous.size === line.size &&
+        previous.align === line.align
+      ) {
+        previous.text = `${previous.text} ${line.text}`;
+      } else {
+        blocks.push({ kind: "heading", text: line.text, level: headingLevel, align: line.align, size: line.size });
+      }
+      continue;
+    }
+
+    const previousLine = index > 0 ? lines[index - 1] : null;
+    const previousUsed = tables.has(index - 1);
+    const indent = Math.max(0, Math.round(line.x0 - page.left));
+    const list = LIST_PREFIX.test(line.text);
+    const isNew =
+      !paragraph ||
+      previousUsed ||
+      !previousLine ||
+      paragraph.align !== (line.align === "justify" ? "left" : line.align) ||
+      Math.abs(paragraph.size - line.size) > 0.8 ||
+      list ||
+      (indent > 8 && Math.abs(indent) > 8) ||
+      previousLine.y - line.y > Math.max(previousLine.size, line.size) * 1.5 ||
+      (/[।!?]$/.test(previousLine.text) && previousLine.text.length < 40);
+
+    if (isNew) {
+      flush();
+      paragraph = {
+        kind: "paragraph",
+        text: line.text,
+        align: line.align,
+        size: line.size,
+        indent,
+        bold: line.bold,
+        list,
+      };
+    } else if (paragraph) {
+      const joinsWithoutSpace = /-$/.test(paragraph.text) && /^[a-z]/.test(line.text);
+      paragraph.text = joinsWithoutSpace
+        ? `${paragraph.text.slice(0, -1)}${line.text}`
+        : `${paragraph.text} ${line.text}`;
+      paragraph.text = paragraph.text.replace(/\s+/g, " ").trim();
+    }
+  }
+  flush();
+
+  return { blocks, tables: tables.size };
+}

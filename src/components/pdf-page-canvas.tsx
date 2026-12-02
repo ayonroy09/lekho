@@ -1,0 +1,103 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import type { PDFDocumentProxy } from "pdfjs-dist";
+import { FileWarning, RotateCcw } from "lucide-react";
+
+const cache = new Map<string, Promise<PDFDocumentProxy>>();
+
+async function loadDocument(id: string): Promise<PDFDocumentProxy> {
+  const cached = cache.get(id);
+  if (cached) return cached;
+  const loading = (async () => {
+    const pdfjs = await import("pdfjs-dist");
+    pdfjs.GlobalWorkerOptions.workerSrc = new URL("/pdf.worker.min.mjs", window.location.origin).toString();
+    return pdfjs.getDocument({ url: `/api/documents/${id}/file`, withCredentials: false }).promise;
+  })();
+  cache.set(id, loading);
+  loading.catch(() => cache.delete(id));
+  return loading;
+}
+
+function withTimeout<T>(value: Promise<T>, milliseconds: number): Promise<T> {
+  return Promise.race([
+    value,
+    new Promise<T>((_, reject) => {
+      window.setTimeout(() => reject(new Error("timeout")), milliseconds);
+    }),
+  ]);
+}
+
+export function PdfPageCanvas({ documentId, pageNumber }: { documentId: string; pageNumber: number }) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [state, setState] = useState<"loading" | "ready" | "error">("loading");
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    let renderTask: { cancel: () => void } | null = null;
+    setState("loading");
+
+    (async () => {
+      try {
+        const pdf = await withTimeout(loadDocument(documentId), 20_000);
+        if (cancelled) return;
+        const page = await withTimeout(pdf.getPage(pageNumber), 10_000);
+        if (cancelled) return;
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+
+        const base = page.getViewport({ scale: 1 });
+        const cssWidth = Math.max(280, Math.min(620, canvas.parentElement?.clientWidth || 420));
+        const ratio = Math.min(window.devicePixelRatio || 1, 2);
+        const viewport = page.getViewport({ scale: (cssWidth / base.width) * ratio });
+
+        canvas.width = Math.floor(viewport.width);
+        canvas.height = Math.floor(viewport.height);
+        canvas.style.width = "100%";
+        canvas.style.height = "auto";
+
+        const context = canvas.getContext("2d");
+        if (!context) throw new Error("Canvas unavailable");
+        context.fillStyle = "#ffffff";
+        context.fillRect(0, 0, canvas.width, canvas.height);
+
+        const task = page.render({ canvas, canvasContext: context, viewport });
+        renderTask = task;
+        await task.promise;
+        if (!cancelled) setState("ready");
+      } catch (error) {
+        if (!cancelled && (error as { name?: string })?.name !== "RenderingCancelledException") {
+          console.warn("PDF preview failed", error);
+          setState("error");
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      renderTask?.cancel();
+    };
+  }, [documentId, pageNumber, attempt]);
+
+  return (
+    <div className="canvas-frame">
+      <canvas
+        ref={canvasRef}
+        aria-label={`মূল PDF-এর ${pageNumber} নম্বর পৃষ্ঠা`}
+        role="img"
+        style={{ display: state === "ready" ? "block" : "none" }}
+      />
+      {state === "loading" && <div className="canvas-skeleton" aria-label="মূল পাতা আঁকা হচ্ছে" role="status" />}
+      {state === "error" && (
+        <div className="empty-state" role="alert">
+          <FileWarning size={24} style={{ color: "var(--accent)" }} />
+          <p style={{ marginTop: 8 }}>মূল PDF-এর পাতা আঁকা যায়নি।</p>
+          <button type="button" className="btn btn--quiet btn--small" style={{ marginTop: 12 }} onClick={() => setAttempt((n) => n + 1)}>
+            <RotateCcw size={15} /> আবার চেষ্টা
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

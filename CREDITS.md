@@ -1,0 +1,80 @@
+# Credits and licences
+
+Lekho stands on open-source work and the Bengali language-technology community. This file records
+every debt. The in-app credits page (`src/app/credits/page.tsx`) carries the same information in Bangla.
+
+## Inspiration and product benchmarks
+
+- **SohojPDF** — TAX Consultant BD (<https://taxconsultant.com.bd/sohojpdf/>). The PDF→Word layout
+  goal, ANSI repair and side-by-side comparison workflow. No source code is included; the name is
+  credited as a reference product.
+- **Kagoj.ai** — Government of Bangladesh / Bangla.gov.bd (<https://kagoj.ai/>): OCR, text-to-speech,
+  speech-to-text, translation and downloadable editable output. The long-term feature ambition.
+- **Shothik** (spelling/grammar), **Borno OCR**, **Kotha** (speech-to-text), **Uccaron** (text-to-speech) —
+  Bangla.gov.bd language tools; referenced for Phase 2–4 scope.
+- **doclu** (<https://doclu.com/>) — UI reference for a step-based conversion pipeline, per-page report
+  and the proof sheet.
+- **Gemini** — the user's benchmark for format-agnostic conversion quality. No model API is used.
+
+## Code used directly
+
+### ansibangla — MIT
+
+The SutonnyMJ/Bijoy (ANSI) to Unicode map and reordering algorithm in `src/lib/conversion/bijoy.ts`
+is a TypeScript port of **ansibangla** by Ragib Ahsan (<https://github.com/ragib06/ansibangla>),
+version 1.0.10. The package is MIT-licensed; its notice follows.
+
+```
+MIT License
+
+Copyright (c) 2026 Ragib Ahsan
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### Runtime libraries
+
+- **PDF.js** (Mozilla) — Apache License 2.0. PDF text-layer extraction and in-browser page rendering.
+- **docx** (Dolan Miu) — MIT. OOXML Word generation.
+- **Next.js** and **React** — MIT.
+- **Tailwind CSS** — MIT.
+- **Lucide** icons — ISC.
+- **Node.js built-in SQLite (`node:sqlite`)** — Node.js, MIT.
+- **Zod** — MIT.
+- **Vitest** — MIT.
+- **JSZip** — MIT (test inspection and DOCX packaging support).
+- **pdf-lib** was used only to attempt fixture generation during development and is no longer a dependency;
+  fixtures are generated with PyMuPDF.
+
+### Fonts
+
+- **Tiro Bangla** — Google Fonts, SIL Open Font License 1.1. Display face in the app.
+- **Hind Siliguri** — Google Fonts, SIL Open Font License 1.1. UI/body face.
+- **Noto Serif Bengali** — Google Fonts, SIL Open Font License 1.1. Embedded in the committed test
+  fixture PDF only; the application writes `Nirmala UI` as the complex-script font so Word users do not
+  need to install a font.
+
+## Test data
+
+`tests/fixtures/bangla-sample.pdf` is generated from original Bengali sentences written for this
+project (no third-party document is redistributed). `tests/fixtures/blank.pdf` contains no content.
+
+## Licence of this repository
+
+MIT. See [LICENSE](LICENSE).

@@ -1,0 +1,211 @@
+import {
+  AlignmentType,
+  BorderStyle,
+  Document,
+  Footer,
+  PageBreak,
+  PageNumber,
+  Packer,
+  Paragraph,
+  Table,
+  TableCell,
+  TableRow,
+  TextRun,
+  WidthType,
+} from "docx";
+import type { Align, ExtractedPage } from "./extract";
+import type { Block } from "./layout";
+
+const FONT = { ascii: "Calibri", hAnsi: "Calibri", cs: "Nirmala UI", hint: "cs" };
+const INK = "14201F";
+const MUTED = "6B7168";
+const RULE = "D8CFC0";
+const HALF_POINTS = 2;
+const TWIPS = 20;
+
+const alignment = (align: Align) =>
+  align === "center"
+    ? AlignmentType.CENTER
+    : align === "right"
+      ? AlignmentType.RIGHT
+      : align === "justify"
+        ? AlignmentType.JUSTIFIED
+        : AlignmentType.LEFT;
+
+function clean(text: string) {
+  return text.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "");
+}
+
+function run(text: string, size: number, options: { bold?: boolean; color?: string } = {}) {
+  const half = Math.max(12, Math.round(size * HALF_POINTS));
+  return new TextRun({
+    text: clean(text),
+    size: half,
+    sizeComplexScript: half,
+    bold: options.bold,
+    boldComplexScript: options.bold,
+    color: options.color ?? INK,
+    font: FONT,
+    language: { value: "bn-BD" },
+  });
+}
+
+const tableBorder = { style: BorderStyle.SINGLE, size: 4, color: RULE };
+
+export async function buildDocx(input: {
+  filename: string;
+  pages: ExtractedPage[];
+  blocksByPage: Block[][];
+  title?: string;
+}): Promise<{ buffer: Buffer; paragraphs: number; tables: number }> {
+  const first = input.pages[0];
+  const width = Math.round((first?.width ?? 595) * TWIPS);
+  const height = Math.round((first?.height ?? 842) * TWIPS);
+  const left = Math.round(Math.min(90, Math.max(36, first?.left ?? 56)) * TWIPS);
+  const right = Math.round(Math.min(90, Math.max(36, (first?.width ?? 595) - (first?.right ?? 539))) * TWIPS);
+  const bodySize = (() => {
+    const sizes: number[] = [];
+    for (const blocks of input.blocksByPage) {
+      for (const block of blocks) if (block.kind === "paragraph") sizes.push(block.size);
+    }
+    sizes.sort((a, b) => a - b);
+    return Math.min(14, Math.max(9.5, sizes[Math.floor(sizes.length / 2)] ?? 11));
+  })();
+
+  const children: Array<Paragraph | Table> = [];
+  let paragraphs = 0;
+  let tables = 0;
+
+  input.blocksByPage.forEach((blocks, pageIndex) => {
+    if (pageIndex > 0) {
+      children.push(new Paragraph({ children: [new PageBreak()] }));
+      paragraphs += 1;
+    }
+    for (const block of blocks) {
+      if (block.kind === "heading") {
+        children.push(
+          new Paragraph({
+            alignment: alignment(block.align),
+            outlineLevel: block.level === 1 ? 0 : 1,
+            keepNext: true,
+            spacing: { before: block.level === 1 ? 240 : 180, after: 120 },
+            children: [run(block.text, block.level === 1 ? Math.max(block.size, bodySize * 1.4) : block.size, { bold: true })],
+          }),
+        );
+        paragraphs += 1;
+      } else if (block.kind === "paragraph") {
+        children.push(
+          new Paragraph({
+            alignment: alignment(block.align),
+            indent: block.indent > 6 ? { left: Math.round(block.indent * TWIPS) } : undefined,
+            spacing: { after: 100, line: 300 },
+            children: [run(block.text, block.size || bodySize, { bold: block.bold })],
+          }),
+        );
+        paragraphs += 1;
+      } else {
+        const columns = Math.max(...block.rows.map((row) => row.length));
+        const widths = block.widths.map((cellWidth) => Math.max(240, Math.round(cellWidth * TWIPS)));
+        const rowCount = block.rows.length;
+        children.push(
+          new Table({
+            width: { size: widths.reduce((sum, cellWidth) => sum + cellWidth, 0), type: WidthType.DXA },
+            columnWidths: widths,
+            rows: block.rows.map(
+              (row, rowIndex) =>
+                new TableRow({
+                  tableHeader: block.header && rowIndex === 0,
+                  children: Array.from({ length: columns }, (_, columnIndex) => {
+                    const text = row[columnIndex] ?? "";
+                    return new TableCell({
+                      width: { size: widths[columnIndex] ?? 1200, type: WidthType.DXA },
+                      borders: {
+                        top: tableBorder,
+                        bottom: tableBorder,
+                        left: tableBorder,
+                        right: tableBorder,
+                      },
+                      shading: block.header && rowIndex === 0 ? { fill: "F3EEE2" } : undefined,
+                      margins: { top: 70, bottom: 70, left: 110, right: 110 },
+                      children: [
+                        new Paragraph({
+                          spacing: { after: 0 },
+                          children: [run(text, block.size || bodySize, { bold: block.header && rowIndex === 0 })],
+                        }),
+                      ],
+                    });
+                  }),
+                }),
+            ),
+          }),
+        );
+        children.push(new Paragraph({ spacing: { after: 100 }, children: [run("", 4)] }));
+        paragraphs += 1;
+        tables += 1;
+        void rowCount;
+      }
+    }
+  });
+
+  if (children.length === 0) {
+    children.push(new Paragraph({ children: [run("", bodySize)] }));
+  }
+
+  const document = new Document({
+    creator: "Lekho (open source)",
+    title: input.title ?? input.filename,
+    description: "Converted from PDF by Lekho. https://github.com/ayonroy09/lekho",
+    styles: {
+      default: {
+        document: {
+          run: {
+            font: FONT,
+            size: Math.round(bodySize * HALF_POINTS),
+            sizeComplexScript: Math.round(bodySize * HALF_POINTS),
+            color: INK,
+            language: { value: "bn-BD" },
+          },
+          paragraph: { spacing: { after: 100, line: 300 } },
+        },
+      },
+    },
+    sections: [
+      {
+        properties: {
+          page: {
+            size: { width, height },
+            margin: {
+              top: Math.round(56 * TWIPS),
+              bottom: Math.round(56 * TWIPS),
+              left,
+              right,
+            },
+          },
+        },
+        footers: {
+          default: new Footer({
+            children: [
+              new Paragraph({
+                alignment: AlignmentType.CENTER,
+                children: [
+                  run("লেখো দিয়ে রূপান্তরিত  ·  ", 8, { color: MUTED }),
+                  new TextRun({
+                    children: [PageNumber.CURRENT],
+                    size: 16,
+                    sizeComplexScript: 16,
+                    color: MUTED,
+                    font: FONT,
+                  }),
+                ],
+              }),
+            ],
+          }),
+        },
+        children,
+      },
+    ],
+  });
+
+  const buffer = await Packer.toBuffer(document);
+  return { buffer: Buffer.from(buffer), paragraphs, tables };
+}
