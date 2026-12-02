@@ -76,9 +76,9 @@ NEXT_PUBLIC_BASE_PATH=/lekho npm run build
 
 ### ডিপ্লয় (GitHub Pages)
 
-`.github/workflows/pages.yml` আছে। একবার সেটিংসে গিয়ে **Settings → Pages → Build and deployment →
-Source: GitHub Actions** বেছে নিন। এরপর `main`-এ প্রতিটি push-এ সাইট বানিয়ে প্রকাশ হবে:
-`https://<user>.github.io/lekho/`। ওয়ার্কফ্লো নিজেই `NEXT_PUBLIC_BASE_PATH` সেট করে।
+`.github/workflows/pages.yml` **GitHub Actions** দিয়ে প্রকাশ করে (ইতিমধ্যেই চালু):
+`https://ayonroy09.github.io/lekho/`। `main`-এ প্রতিটি push-এ সাইট বানিয়ে স্বয়ংক্রিয়ভাবে প্রকাশ হয়।
+ওয়ার্কফ্লো নিজেই `NEXT_PUBLIC_BASE_PATH` সেট করে, তাই আলাদা কিছু করতে হয় না।
 
 ### পরীক্ষা
 
