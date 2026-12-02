@@ -184,6 +184,13 @@ export async function convertDocument(id: string, override?: SourceMode): Promis
   }
 }
 
+const DOCUMENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isDocumentId(id: string) {
+  return DOCUMENT_ID.test(id);
+}
+
 export function documentExists(id: string) {
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+  if (!isDocumentId(id)) return false;
+  return Boolean(getDb().prepare("SELECT 1 AS found FROM documents WHERE id = ?").get(id));
 }
