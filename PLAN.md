@@ -9,10 +9,9 @@ proofing ambition of Kagoj.ai/Shothik, and the legacy-font repair of the open-so
 ## Goal and users
 
 For students, offices, lawyers and publishers in Bangladesh who receive Bengali
-documents as PDFs and must edit them. "Working" means: upload a PDF with a real text
-layer (Unicode or Bijoy/SutonnyMJ ANSI), watch the pipeline finish, compare pages,
-download a `.docx` that opens in Word with selectable Bengali, and find the job again
-after a reload.
+documents as PDFs and must edit them. "Working" means: upload a PDF — with a real text layer
+(Unicode or Bijoy/SutonnyMJ ANSI) or a scan — watch the pipeline finish, compare pages, download
+a `.docx` that opens in Word with selectable Bengali, and find the job again after a reload.
 
 ## Scope
 
@@ -22,8 +21,9 @@ side-by-side comparison, local history, download — all inside the browser on a
 site, plus in-browser OCR, optional original page images in the Word file, and rule-based
 text checks, speech and translation on a separate tools page.
 
-Out of scope now: DOCX input, editable shapes and hand-drawn image objects, dictionary-based
-spell checking, batch queues, EPUB/Markdown export, shareable links, user accounts.
+Out of scope now: editing arbitrary `.docx` layout, editable shapes and hand-drawn image
+objects, dictionary-based spell checking, batch queues, EPUB/Markdown export, shareable links,
+user accounts.
 
 ## Design brief
 
@@ -43,9 +43,14 @@ spell checking, batch queues, EPUB/Markdown export, shareable links, user accoun
   the PDF blob, the generated `.docx` and the report. No accounts, no uploads, no tracking.
 - **pdfjs-dist** — extracts words with coordinates and font info, and renders page images, in the browser.
 - **`docx`** — builds a real OOXML Word file as a Blob; complex-script font (`w:cs`) and `bn-BD`,
-  with optional `ImageRun` of each original page.
-- **Bijoy decoder ported from `ansibangla` (MIT, Ragib Ahsan)** — longest-match glyph map plus pre-kar, reph and fola reordering; credit kept in the source and CREDITS. Verified against the Python original on 3,706 generated inputs (0 mismatches).
-- **Tesseract.js (Apache-2.0)** — Bengali + English OCR of pages with no text layer, loaded on demand.
+  Hind Siliguri Regular/Bold embedded in the file (`w:embedRegular`) so it renders on a machine with
+  no Bengali font, plus optional `ImageRun` of each original page and extracted figures.
+- **Bijoy decoder ported from `ansibangle` (MIT, Ragib Ahsan)** — longest-match glyph map plus pre-kar, reph and fola reordering; credit kept in the source and CREDITS. Verified against the Python original on 3,706 generated inputs (0 mismatches).
+- **Tesseract.js (Apache-2.0)** — Bengali + English OCR of pages with no text layer or a garbled
+  layer, loaded on demand; worker, WASM core and `tessdata` all ship under `public/` (no CDN), with
+  up to three page layouts tried and the best-confidence attempt kept.
+- **`.docx` → Unicode repair** — a legacy SutonnyMJ/Bijoy Word file is rewritten run by run with the
+  same glyph map, keeping bold/italic and headings, on `/tools/docx/`.
 - **Tailwind v4 + CSS variables** — one token set; no off-palette values.
 - **Vitest + committed PDF fixture + static-export check** — unit tests and a real serve of `out/`.
 - **GitHub Pages workflow** — `.github/workflows/pages.yml` builds with `NEXT_PUBLIC_BASE_PATH` for the repo subpath.
@@ -102,10 +107,10 @@ reload and find the same job in the library.
 
 Goal: scanned PDFs and images become editable too.
 
-- [ ] OCR with bundled Tesseract Bengali data, per-page confidence and retry
-- [ ] Image and table-cell extraction into the DOCX
-- [ ] Embedded Bengali font inside the DOCX so it looks right without installing fonts
-- [ ] DOCX → Unicode converter for legacy files
+- [x] OCR with bundled Tesseract Bengali data, per-page confidence and retry
+- [x] Image and table-cell extraction into the DOCX
+- [x] Embedded Bengali font inside the DOCX so it looks right without installing fonts
+- [x] DOCX → Unicode converter for legacy files
 
 Acceptance: a scan of a Bangla page converts with readable text and the report shows OCR confidence.
 

@@ -15,9 +15,11 @@ import {
   WidthType,
 } from "docx";
 import type { Align, ExtractedPage } from "./extract";
+import { BENGALI_FAMILY, loadBengaliFonts } from "./fonts";
+import type { PageFigure } from "./figures";
 import type { Block } from "./layout";
 
-const FONT = { ascii: "Calibri", hAnsi: "Calibri", cs: "Nirmala UI", hint: "cs" };
+const FONT = { ascii: "Calibri", hAnsi: "Calibri", cs: BENGALI_FAMILY, hint: "cs" };
 const INK = "14201F";
 const MUTED = "6B7168";
 const RULE = "D8CFC0";
@@ -61,7 +63,9 @@ export async function buildDocx(input: {
   blocksByPage: Block[][];
   title?: string;
   pageImages?: Array<PageImage | undefined>;
-}): Promise<{ buffer: Blob; paragraphs: number; tables: number }> {
+  /** Raster figures lifted from each page, placed among the text by their vertical position. */
+  figuresByPage?: Array<PageFigure[] | undefined>;
+}): Promise<{ buffer: Blob; paragraphs: number; tables: number; figures: number }> {
   const first = input.pages[0];
   const width = Math.round((first?.width ?? 595) * TWIPS);
   const height = Math.round((first?.height ?? 842) * TWIPS);
@@ -79,6 +83,7 @@ export async function buildDocx(input: {
   const children: Array<Paragraph | Table> = [];
   let paragraphs = 0;
   let tables = 0;
+  let figures = 0;
 
   input.blocksByPage.forEach((blocks, pageIndex) => {
     if (pageIndex > 0) {
@@ -106,7 +111,36 @@ export async function buildDocx(input: {
       );
       paragraphs += 1;
     }
+    // Figures are placed by the text line they sit above: PDF measures y from the page bottom,
+    // blocks carry the same y, so each picture goes in front of the first block above it.
+    const pending = [...(input.figuresByPage?.[pageIndex] ?? [])].sort((a, b) => b.y - a.y);
+    const flushFigures = (limit: number) => {
+      while (pending.length > 0 && pending[0].y >= limit) {
+        const figure = pending.shift();
+        if (!figure) break;
+        const scale = 96 / 72;
+        children.push(
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            spacing: { before: 120, after: 120 },
+            children: [
+              new ImageRun({
+                type: "png",
+                data: figure.data,
+                transformation: {
+                  width: Math.max(24, Math.round(figure.width * scale)),
+                  height: Math.max(24, Math.round(figure.height * scale)),
+                },
+              }),
+            ],
+          }),
+        );
+        paragraphs += 1;
+        figures += 1;
+      }
+    };
     for (const block of blocks) {
+      flushFigures(block.y);
       if (block.kind === "heading") {
         children.push(
           new Paragraph({
@@ -170,16 +204,29 @@ export async function buildDocx(input: {
         void rowCount;
       }
     }
+    flushFigures(-Infinity);
   });
 
   if (children.length === 0) {
     children.push(new Paragraph({ children: [run("", bodySize)] }));
   }
 
+  const fonts = await loadBengaliFonts();
   const document = new Document({
     creator: "Lekho (open source)",
     title: input.title ?? input.filename,
     description: "Converted from PDF by Lekho. https://github.com/ayonroy09/lekho",
+    ...(fonts
+      ? {
+          fonts: [
+            {
+              name: BENGALI_FAMILY,
+              data: fonts.regular as unknown as Buffer,
+              bold: fonts.bold as unknown as Buffer,
+            },
+          ],
+        }
+      : {}),
     styles: {
       default: {
         document: {
@@ -233,5 +280,5 @@ export async function buildDocx(input: {
 
   // Blob works in the browser and in Node, so the static build has a single code path.
   const buffer = await Packer.toBlob(document);
-  return { buffer, paragraphs, tables };
+  return { buffer, paragraphs, tables, figures };
 }

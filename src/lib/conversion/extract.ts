@@ -1,5 +1,6 @@
 import type { PageQuality, TextSource } from "@/lib/types";
 import { analyzeText, normalizeUnicodeText } from "./text";
+import { scoreBengali } from "./bengali";
 import { convertBijoy } from "./bijoy";
 import { loadPdfjs } from "./pdfjs";
 
@@ -41,6 +42,8 @@ export type ExtractedPage = {
   words: number;
   left: number;
   right: number;
+  confidence?: number;
+  attempts?: number;
 };
 
 export type ExtractedDocument = {
@@ -266,6 +269,7 @@ export async function extractPdf(
     }
 
     const text = normalizeUnicodeText(finalLines.map((line) => line.text).join("\n"));
+    const garbled = analyzed.quality === "garbled" || scoreBengali(text).garbled;
     const words = countWords(text);
     if (analyzed.source === "empty") {
       warnings.push(`Page ${pageNumber} has no text layer; OCR is needed.`);
@@ -275,13 +279,13 @@ export async function extractPdf(
       number: pageNumber,
       width,
       height,
-      lines: finalLines,
-      text,
+      lines: garbled ? [] : finalLines,
+      text: garbled ? "" : text,
       source: sourceMode === "unicode" ? "unicode" : repair ? "bijoy" : analyzed.source,
-      quality: text.length === 0 ? "empty" : repair ? "repaired" : analyzed.quality,
-      note: repair ? "SutonnyMJ/ANSI গ্লিফ ইউনিকোডে মেরামত করা হয়েছে" : analyzed.note,
-      chars: text.length,
-      words,
+      quality: garbled ? "garbled" : text.length === 0 ? "empty" : repair ? "repaired" : analyzed.quality,
+      note: garbled ? "লেখার স্তরটি অর্থহীন গ্লিফ — পাতাটি OCR দিয়ে আবার পড়া হবে" : repair ? "SutonnyMJ/ANSI গ্লিফ ইউনিকোডে মেরামত করা হয়েছে" : analyzed.note,
+      chars: garbled ? 0 : text.length,
+      words: garbled ? 0 : words,
       left,
       right,
     });

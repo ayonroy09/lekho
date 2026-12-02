@@ -2,6 +2,7 @@ node_modules
 .next
 .data
 public/pdf.worker.min.mjs
+public/tesseract
 tsconfig.tsbuildinfo
 .mlai
 *.log

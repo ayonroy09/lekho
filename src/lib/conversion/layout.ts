@@ -1,6 +1,6 @@
 import type { Align, ExtractedPage, TextLine } from "./extract";
 
-export type HeadingBlock = { kind: "heading"; text: string; level: 1 | 2; align: Align; size: number };
+export type HeadingBlock = { kind: "heading"; text: string; level: 1 | 2; align: Align; size: number; y: number };
 export type ParagraphBlock = {
   kind: "paragraph";
   text: string;
@@ -9,6 +9,7 @@ export type ParagraphBlock = {
   indent: number;
   bold: boolean;
   list: boolean;
+  y: number;
 };
 export type TableBlock = {
   kind: "table";
@@ -16,6 +17,7 @@ export type TableBlock = {
   widths: number[];
   header: boolean;
   size: number;
+  y: number;
 };
 export type Block = HeadingBlock | ParagraphBlock | TableBlock;
 
@@ -87,6 +89,7 @@ export function buildBlocks(page: ExtractedPage): { blocks: Block[]; tables: num
         widths,
         header: rows.length >= 3 && averageCellLength <= 30,
         size: first.size,
+        y: first.y,
       },
     });
     index = run[run.length - 1];
@@ -125,7 +128,7 @@ export function buildBlocks(page: ExtractedPage): { blocks: Block[]; tables: num
       ) {
         previous.text = `${previous.text} ${line.text}`;
       } else {
-        blocks.push({ kind: "heading", text: line.text, level: headingLevel, align: line.align, size: line.size });
+        blocks.push({ kind: "heading", text: line.text, level: headingLevel, align: line.align, size: line.size, y: line.y });
       }
       continue;
     }
@@ -155,6 +158,7 @@ export function buildBlocks(page: ExtractedPage): { blocks: Block[]; tables: num
         indent,
         bold: line.bold,
         list,
+        y: line.y,
       };
     } else if (paragraph) {
       const joinsWithoutSpace = /-$/.test(paragraph.text) && /^[a-z]/.test(line.text);

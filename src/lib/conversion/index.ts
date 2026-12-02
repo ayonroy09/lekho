@@ -8,6 +8,7 @@ import type {
   TextSource,
 } from "@/lib/types";
 import { buildDocx, type PageImage } from "./docx";
+import type { PageFigure } from "./figures";
 import { extractPdf, type ExtractedDocument, type ExtractedPage, type TextLine } from "./extract";
 import { buildBlocks } from "./layout";
 
@@ -22,8 +23,10 @@ export class ConversionError extends Error {
 export type Progress = (message: string, ratio?: number) => void;
 
 export type ConvertOptions = DocumentOptions & {
-  /** Read pages that have no text layer with in-browser OCR (Bengali + English). */
+  /** Read pages that have no usable text layer with in-browser OCR (Bengali + English). */
   ocr?: boolean;
+  /** OCR passes per page: 1 is quick, 3 for a hard scan. Default 2. */
+  ocrAttempts?: number;
   /** Put every original page beside the converted text in the Word file. */
   pageImages?: boolean;
   onProgress?: Progress;
@@ -43,6 +46,8 @@ export type ConversionResult = {
     tables: number;
     quality: PageQuality;
     note?: string;
+    confidence?: number;
+    attempts?: number;
   }>;
 };
 
@@ -52,18 +57,27 @@ const qualityNote = (quality: PageQuality, source: TextSource): string | undefin
   return undefined;
 };
 
-function applyOcr(page: ExtractedPage, lines: TextLine[], text: string, width: number): ExtractedPage {
+function applyOcr(
+  page: ExtractedPage,
+  lines: TextLine[],
+  text: string,
+  width: number,
+  confidence?: number,
+  attempts?: number,
+): ExtractedPage {
   return {
     ...page,
     lines,
     text,
-    source: "unicode",
+    source: "ocr",
     quality: text.length > 0 ? "clean" : "empty",
     note: text.length > 0 ? "স্ক্যান করা পাতা — OCR দিয়ে পড়া হয়েছে" : "OCR কিছু পড়তে পারেনি",
     chars: text.length,
     words: text.split(/\s+/).filter(Boolean).length,
     left: 56,
     right: width - 56,
+    confidence,
+    attempts,
   };
 }
 
@@ -86,23 +100,33 @@ export async function convertPdf(
   }
   const extractMs = Date.now() - extractStarted;
 
-  const scanned = extracted.pages.filter((page) => page.quality === "empty");
+  const scanned = extracted.pages.filter((page) => page.quality === "empty" || page.quality === "garbled");
   if (scanned.length > 0 && options.ocr) {
     try {
       const { ocrPages } = await import("./ocr");
       const results = await ocrPages(
         bytes,
         scanned.map((page) => page.number),
-        (message, ratio) => progress(message, ratio === undefined ? undefined : 0.1 + ratio * 0.6),
+        {
+          onProgress: (message, ratio) => progress(message, ratio === undefined ? undefined : 0.1 + ratio * 0.6),
+          attempts: options.ocrAttempts,
+        },
       );
       const byNumber = new Map(results.map((result) => [result.pageNumber, result]));
       extracted = {
         ...extracted,
         pages: extracted.pages.map((page) => {
           const result = byNumber.get(page.number);
-          return result ? applyOcr(page, result.lines, result.text, page.width) : page;
+          if (!result) return page;
+          return applyOcr(page, result.lines, result.text, page.width, result.confidence, result.attempts);
         }),
       };
+      if (scanned.some((page) => page.quality === "garbled")) {
+        extracted = {
+          ...extracted,
+          warnings: [...extracted.warnings, "কিছু পাতার লেখার স্তর অর্থহীন ছিল; সেগুলো OCR দিয়ে নতুন করে পড়া হয়েছে।"],
+        };
+      }
     } catch (error) {
       console.error("OCR failed", error);
       extracted = {
@@ -112,7 +136,7 @@ export async function convertPdf(
     }
   }
 
-  if (extracted.pages.every((page) => page.quality === "empty")) {
+  if (extracted.pages.every((page) => page.quality === "empty" || page.quality === "garbled")) {
     throw new ConversionError(
       "NO_TEXT",
       scanned.length > 0
@@ -137,8 +161,27 @@ export async function convertPdf(
     }
   }
 
+  progress("ছবিগুলো তোলা হচ্ছে", 0.82);
+  let figuresByPage: Array<PageFigure[] | undefined> | undefined;
+  try {
+    const { extractFigures } = await import("./figures");
+    const found = await extractFigures(bytes, extracted.pages.map((page) => page.number));
+    if (found.size > 0) {
+      figuresByPage = extracted.pages.map((page) => found.get(page.number));
+    }
+  } catch (error) {
+    console.error("Figure extraction failed", error);
+  }
+
   progress("Word ফাইল তৈরি হচ্ছে", 0.9);
-  const built = await buildDocx({ filename, pages: extracted.pages, blocksByPage, title: filename, pageImages });
+  const built = await buildDocx({
+    filename,
+    pages: extracted.pages,
+    blocksByPage,
+    title: filename,
+    pageImages,
+    figuresByPage,
+  });
   const typesetMs = Date.now() - typesetStarted;
 
   const previewBlocks = (blocks: ReturnType<typeof buildBlocks>["blocks"]): PreviewBlock[] =>
@@ -179,14 +222,23 @@ export async function convertPdf(
     tables: layouts[index].tables,
     chars: page.chars,
     note: page.note ?? qualityNote(page.quality, page.source),
+    confidence: page.confidence,
+    attempts: page.attempts,
+    figures: figuresByPage?.[index]?.length ?? 0,
   }));
 
+  const ocrPages = pageReports.filter((page) => typeof page.confidence === "number");
   const stats: DocumentStats = {
     pages: extracted.pageCount,
     words: pageReports.reduce((sum, page) => sum + page.words, 0),
     characters: pageReports.reduce((sum, page) => sum + page.chars, 0),
     lines: pageReports.reduce((sum, page) => sum + page.lines, 0),
     tables: tableCount,
+    figures: pageReports.reduce((sum, page) => sum + (page.figures ?? 0), 0),
+    confidence:
+      ocrPages.length === 0
+        ? undefined
+        : Math.round(ocrPages.reduce((sum, page) => sum + (page.confidence ?? 0), 0) / ocrPages.length),
   };
 
   const report: DocumentReport = {
@@ -214,6 +266,8 @@ export async function convertPdf(
       tables: pageReports[index].tables,
       quality: page.quality,
       note: pageReports[index].note,
+      confidence: page.confidence,
+      attempts: page.attempts,
     })),
   };
 }

@@ -65,10 +65,18 @@ SOFTWARE.
 ### Fonts
 
 - **Tiro Bangla** — Google Fonts, SIL Open Font License 1.1. Display face in the app.
-- **Hind Siliguri** — Google Fonts, SIL Open Font License 1.1. UI/body face.
+- **Hind Siliguri** — Google Fonts, SIL Open Font License 1.1. UI/body face, and embedded
+  (Regular + Bold, `w:embedRegular`) in every generated `.docx` so the file renders correctly on a
+  computer with no Bengali font installed.
 - **Noto Serif Bengali** — Google Fonts, SIL Open Font License 1.1. Embedded in the committed test
-  fixture PDF only; the application writes `Nirmala UI` as the complex-script font so Word users do not
-  need to install a font.
+  fixture PDF only.
+
+### OCR
+
+- **Tesseract.js** — Apache-2.0. OCR engine in the browser.
+- **tesseract.js-core** — Apache-2.0. WASM core, copied into `public/tesseract/` at install time.
+- **tessdata** (`ben`, `eng`) — Apache-2.0. Language data shipped in `public/tessdata/`.
+  Nothing is fetched from a CDN, so OCR works on a network that blocks third-party hosts.
 
 ## Test data
 

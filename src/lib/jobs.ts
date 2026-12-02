@@ -6,9 +6,11 @@ export type ConvertSettings = {
   source: SourceMode;
   ocr: boolean;
   pageImages: boolean;
+  /** OCR passes per page; the retry action raises this. */
+  ocrAttempts?: number;
 };
 
-export const DEFAULT_SETTINGS: ConvertSettings = { source: "auto", ocr: true, pageImages: false };
+export const DEFAULT_SETTINGS: ConvertSettings = { source: "auto", ocr: true, pageImages: true, ocrAttempts: 2 };
 
 const emptyStats: DocumentStats = { pages: 0, words: 0, characters: 0, lines: 0, tables: 0 };
 export const emptyReport: DocumentReport = {
@@ -55,6 +57,7 @@ export async function convertJob(
     source: settings.source,
     ocr: settings.ocr,
     pageImages: settings.pageImages,
+    ocrAttempts: settings.ocrAttempts,
     onProgress,
   };
 
@@ -72,6 +75,8 @@ export async function convertJob(
       words: page.words,
       tables: page.tables,
       note: page.note ?? null,
+      confidence: page.confidence,
+      attempts: page.attempts,
     }));
     const done: JobRecord = {
       ...job,

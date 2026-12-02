@@ -2,49 +2,101 @@ import type { TextLine, TextSpan } from "./extract";
 import { openPdf } from "./pdfjs";
 import { normalizeUnicodeText } from "./text";
 
-export type OcrPageResult = { pageNumber: number; lines: TextLine[]; text: string };
 export type Progress = (message: string, ratio?: number) => void;
+
+export type OcrPageResult = {
+  pageNumber: number;
+  lines: TextLine[];
+  text: string;
+  /** Tesseract's mean confidence for the page, 0-100. */
+  confidence: number;
+  attempts: number;
+};
+
+export type OcrOptions = {
+  onProgress?: Progress;
+  /** Tries per page when the first pass reads badly. Default 2 (normal, then dense-page mode). */
+  attempts?: number;
+};
 
 const RENDER_SCALE = 2;
 const BENGALI = /[\u0980-\u09FF]/;
+/** Below this the page is treated as a miss and read again with other settings. */
+const MIN_CONFIDENCE = 62;
+const MIN_BENGALI_RATIO = 0.55;
+
+/** Assets ship with the site so OCR works on a locked-down network instead of reaching for a CDN. */
+export function ocrAssetPath(dir: "tessdata" | "tesseract"): string {
+  const base = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
+  return `${base}/${dir}`;
+}
+
+type Worker = Awaited<ReturnType<typeof import("tesseract.js").createWorker>>;
+
+async function createOcrWorker(): Promise<Worker> {
+  const { createWorker } = await import("tesseract.js");
+  const core = ocrAssetPath("tesseract");
+  return createWorker(["ben", "eng"], 1, {
+    langPath: ocrAssetPath("tessdata"),
+    workerPath: `${core}/worker.min.js`,
+    corePath: core,
+    cacheMethod: "none",
+    gzip: false,
+  });
+}
+
+/** Passes tried in order: normal page segmentation, then dense single-column pages. */
+const PASSES: Array<{ options: Record<string, string> }> = [
+  { options: { tessedit_pageseg_mode: "3" } },
+  { options: { tessedit_pageseg_mode: "6", preserve_interword_spaces: "1" } },
+  { options: { tessedit_pageseg_mode: "4" } },
+];
+
+function pageScore(text: string, confidence: number) {
+  const bengali = (text.match(/[\u0980-\u09FF]/g) ?? []).length;
+  const latin = (text.match(/[A-Za-z]/g) ?? []).length;
+  const letters = bengali + latin;
+  const bengaliRatio = letters === 0 ? 0 : bengali / letters;
+  const good = confidence >= MIN_CONFIDENCE && (bengali === 0 || bengaliRatio >= MIN_BENGALI_RATIO);
+  return { confidence, bengaliRatio, good };
+}
 
 /**
- * Scanned pages have no text layer, so the page is rasterised and read by Tesseract's Bengali and
- * English models. Runs entirely in the browser: no upload, no server, no account.
+ * Reads pages with Tesseract's bundled Bengali and English models. A page that comes back with low
+ * confidence or mostly Latin letters where Bengali is expected is read again with a different
+ * segmentation mode, and the better attempt wins. Runs entirely in the browser: no upload.
  */
 export async function ocrPages(
   bytes: Uint8Array,
   pageNumbers: number[],
-  onProgress: Progress = () => {},
+  options: OcrOptions = {},
 ): Promise<OcrPageResult[]> {
   if (pageNumbers.length === 0) return [];
+  const progress = options.onProgress ?? (() => {});
+  const maxAttempts = Math.max(1, Math.min(PASSES.length, options.attempts ?? 2));
   const pdf = await openPdf(bytes);
-  const { createWorker } = await import("tesseract.js");
-  onProgress("OCR ইঞ্জিন প্রস্তুত হচ্ছে", 0.02);
-  const worker = await createWorker(["ben", "eng"], 1, {
-    logger: (event: { status: string; progress: number }) => {
-      if (event.status === "recognizing text") onProgress("OCR চলছে", 0.05 + event.progress * 0.9);
-    },
-  });
+  progress("OCR ইঞ্জিন প্রস্তুত হচ্ছে", 0.02);
+  const worker = await createOcrWorker();
 
   const results: OcrPageResult[] = [];
   try {
     for (const [index, pageNumber] of pageNumbers.entries()) {
-      onProgress(`পাতা ${pageNumber} স্ক্যান করা হচ্ছে`, 0.05 + (index / pageNumbers.length) * 0.9);
-      const page = await pdf.getPage(pageNumber);
-      const viewport = page.getViewport({ scale: RENDER_SCALE });
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.ceil(viewport.width);
-      canvas.height = Math.ceil(viewport.height);
-      const context = canvas.getContext("2d", { willReadFrequently: true });
-      if (!context) throw new Error("Canvas is unavailable in this browser.");
-      context.fillStyle = "#ffffff";
-      context.fillRect(0, 0, canvas.width, canvas.height);
-      await page.render({ canvas, canvasContext: context, viewport }).promise;
-
-      const { data } = await worker.recognize(canvas, {}, { blocks: true });
-      const lines = toLines(data, canvas.height);
-      results.push({ pageNumber, lines, text: normalizeUnicodeText(lines.map((line) => line.text).join("\n")) });
+      progress(`পাতা ${pageNumber} পড়া হচ্ছে`, 0.05 + (index / pageNumbers.length) * 0.9);
+      const canvas = await renderPage(pdf, pageNumber);
+      let best: OcrPageResult | null = null;
+      let bestGood = false;
+      for (let attempt = 0; attempt < maxAttempts && !bestGood; attempt += 1) {
+        await worker.setParameters(PASSES[attempt].options);
+        const { data } = await worker.recognize(canvas, {}, { blocks: true });
+        const lines = toLines(data, canvas.height);
+        const text = normalizeUnicodeText(lines.map((line) => line.text).join("\n"));
+        const score = pageScore(text, Math.round(data.confidence ?? 0));
+        if (!best || score.confidence > best.confidence || (score.good && !bestGood)) {
+          best = { pageNumber, lines, text, confidence: score.confidence, attempts: attempt + 1 };
+        }
+        bestGood = score.good;
+      }
+      if (best) results.push(best);
       canvas.width = 0;
       canvas.height = 0;
     }
@@ -52,6 +104,42 @@ export async function ocrPages(
     await worker.terminate();
   }
   return results;
+}
+
+type PdfDocument = Awaited<ReturnType<typeof openPdf>>;
+
+export async function renderPage(pdf: PdfDocument, pageNumber: number, scale = RENDER_SCALE): Promise<HTMLCanvasElement> {
+  const page = await pdf.getPage(pageNumber);
+  const viewport = page.getViewport({ scale });
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.ceil(viewport.width);
+  canvas.height = Math.ceil(viewport.height);
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  if (!context) throw new Error("Canvas is unavailable in this browser.");
+  context.fillStyle = "#ffffff";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({ canvas, canvasContext: context, viewport }).promise;
+  return canvas;
+}
+
+/** One-page read used when the PDF's own text layer turns out to be broken. */
+export async function ocrPageImage(bytes: Uint8Array, pageNumber: number): Promise<OcrPageResult> {
+  const pdf = await openPdf(bytes);
+  const worker = await createOcrWorker();
+  try {
+    const canvas = await renderPage(pdf, pageNumber);
+    const { data } = await worker.recognize(canvas, {}, { blocks: true });
+    const lines = toLines(data, canvas.height);
+    return {
+      pageNumber,
+      lines,
+      text: normalizeUnicodeText(lines.map((line) => line.text).join("\n")),
+      confidence: Math.round(data.confidence ?? 0),
+      attempts: 1,
+    };
+  } finally {
+    await worker.terminate();
+  }
 }
 
 type OcrLine = { text?: string; bbox?: { x0: number; y0: number; x1: number; y1: number }; confidence?: number };

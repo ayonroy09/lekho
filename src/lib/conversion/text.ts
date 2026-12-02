@@ -1,4 +1,5 @@
 import type { PageQuality, TextSource } from "@/lib/types";
+import { scoreBengali } from "./bengali";
 import { convertBijoy } from "./bijoy";
 
 const BENGALI = /[\u0980-\u09FF]/g;
@@ -81,8 +82,20 @@ export function analyzeText(raw: string): AnalyzedText {
     // A real Bijoy page turns almost all of its Latin glyphs into Bengali; anything less is prose
     // that only looked legacy (English with accents, legal references, URLs).
     if (repairedBengali >= 6 && repairedBengali >= latin * 0.5) {
+      const text = normalizeUnicodeText(converted);
+      // Shaped Bengali is not the same as Bengali words: a layer that was never words stays
+      // unreadable after a Bijoy repair, and must go to OCR instead of into the Word file.
+      if (scoreBengali(text).garbled) {
+        return {
+          text: "",
+          source: "unicode",
+          quality: "garbled",
+          repaired: false,
+          note: "লেখার স্তরটি অর্থহীন গ্লিফ — পাতাটি OCR দিয়ে আবার পড়া হবে",
+        };
+      }
       return {
-        text: normalizeUnicodeText(converted),
+        text,
         source: "bijoy",
         quality: "repaired",
         repaired: true,
@@ -91,5 +104,15 @@ export function analyzeText(raw: string): AnalyzedText {
     }
   }
 
-  return { text: normalizeUnicodeText(raw), source: "unicode", quality: "clean", repaired: false };
+  const passthrough = normalizeUnicodeText(raw);
+  if (scoreBengali(passthrough).garbled) {
+    return {
+      text: "",
+      source: "unicode",
+      quality: "garbled",
+      repaired: false,
+      note: "লেখার স্তরটি অর্থহীন গ্লিফ — পাতাটি OCR দিয়ে আবার পড়া হবে",
+    };
+  }
+  return { text: passthrough, source: "unicode", quality: "clean", repaired: false };
 }

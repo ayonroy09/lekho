@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { TextTools } from "@/components/text-tools";
 
 export function ToolsPageClient() {
@@ -14,6 +15,11 @@ export function ToolsPageClient() {
         <h1 style={{ fontSize: "clamp(1.6rem, 3vw, 2.2rem)" }}>লেখা যাচাই, পড়া আর অনুবাদ</h1>
         <p style={{ color: "var(--muted)", marginTop: 10, maxWidth: "60ch" }}>
           যেকোনো বাংলা লেখা এখানে পেস্ট করুন। এগুলোও ব্রাউজারেই চলে — কোনো অ্যাকাউন্ট নেই, কোনো আপলোড নেই।
+        </p>
+        <p style={{ marginTop: 14 }}>
+          <Link href="/tools/docx/" className="btn btn--quiet btn--small">
+            ANSI/Bijoy .docx ফাইল ইউনিকোডে বদলান
+          </Link>
         </p>
       </header>
 

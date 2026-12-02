@@ -1,7 +1,8 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import JSZip from "jszip";
 import { convertPdf } from "@/lib/conversion";
+import { ocrAssetPath } from "@/lib/conversion/ocr";
 
 const fixture = readFileSync("tests/fixtures/bangla-sample.pdf");
 
@@ -22,7 +23,7 @@ describe("PDF -> DOCX conversion", () => {
     expect(xml).toContain("সংযুক্ত অক্ষর: ক্ষ, জ্ঞ, ত্র, দ্ধ, ষ্ণ, হ্ম।");
     expect(xml).toMatch(/<w:tbl>/);
     expect(xml).toContain("রফিকুল ইসলাম");
-    expect(xml).toMatch(/w:cs="Nirmala UI"/);
+    expect(xml).toMatch(/w:cs="Hind Siliguri"/);
     expect(result.stats.pages).toBe(2);
     expect(result.stats.tables).toBeGreaterThanOrEqual(1);
     expect(result.source).toBe("unicode");
@@ -51,5 +52,13 @@ describe("PDF -> DOCX conversion", () => {
     await expect(convertPdf("blank.pdf", blank, { source: "auto" })).rejects.toMatchObject({
       code: "NO_TEXT",
     });
+  });
+
+  it("loads OCR from the bundled assets instead of a CDN", () => {
+    expect(existsSync("public/tesseract/worker.min.js")).toBe(true);
+    expect(existsSync("public/tesseract/tesseract-core-lstm.wasm.js")).toBe(true);
+    expect(existsSync("public/tessdata/ben.traineddata")).toBe(true);
+    expect(ocrAssetPath("tesseract")).toBe("/tesseract");
+    expect(ocrAssetPath("tessdata")).toBe("/tessdata");
   });
 });

@@ -11,18 +11,22 @@ export function ConvertPanel({ job, onDone }: { job: JobRecord; onDone: (next: J
   const [source, setSource] = useState<SourceMode>(DEFAULT_SETTINGS.source);
   const [ocr, setOcr] = useState(DEFAULT_SETTINGS.ocr);
   const [pageImages, setPageImages] = useState(DEFAULT_SETTINGS.pageImages);
+  const [attempts, setAttempts] = useState(DEFAULT_SETTINGS.ocrAttempts ?? 2);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<{ message: string; ratio?: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const ready = job.status === "ready";
+  const weak = job.pages.filter((page) => typeof page.confidence === "number" && page.confidence < 62);
 
-  async function convert() {
+  async function convert(extraAttempts?: number) {
     if (busy) return;
     setBusy(true);
     setError(null);
     setProgress({ message: "শুরু হচ্ছে" });
+    const tries = extraAttempts ?? attempts;
+    setAttempts(tries);
     try {
-      const next = await convertJob(job.id, { source, ocr, pageImages }, (message, ratio) =>
+      const next = await convertJob(job.id, { source, ocr, pageImages, ocrAttempts: tries }, (message, ratio) =>
         setProgress({ message, ratio }),
       );
       onDone(next);
@@ -54,6 +58,29 @@ export function ConvertPanel({ job, onDone }: { job: JobRecord; onDone: (next: J
             <p className="note-strip note-strip--info">
               লেখা {job.source === "bijoy" ? "ANSI গ্লিফ থেকে মেরামত করা" : "ইউনিকোড থেকে সরাসরি নেওয়া"} — মিলিয়ে দেখুন।
             </p>
+          )}
+          {typeof job.stats.confidence === "number" && (
+            <p className="note-strip note-strip--info">
+              OCR আত্মবিশ্বাস {job.stats.confidence}% · {job.pages.filter((page) => page.source === "ocr").length}টি পাতা
+              OCR দিয়ে পড়া হয়েছে
+            </p>
+          )}
+          {weak.length > 0 && (
+            <div className="stack" style={{ gap: 8 }}>
+              <p className="note-strip note-strip--warn">
+                {weak.length}টি পাতার আত্মবিশ্বাস কম ({weak.map((page) => `${page.pageNumber}: ${page.confidence}%`).join(", ")})।
+                আরও ধীরে, অন্য বিন্যাসে আবার পড়ে দেখা যাবে।
+              </p>
+              <button
+                type="button"
+                className="btn btn--quiet btn--small"
+                onClick={() => void convert(3)}
+                disabled={busy}
+              >
+                <RefreshCcw size={16} aria-hidden="true" />
+                কঠিন স্ক্যান হিসেবে আবার পড়ুন
+              </button>
+            </div>
           )}
           <button type="button" className="btn btn--primary btn--wide" onClick={() => downloadDocx(job)}>
             <FileDown size={18} aria-hidden="true" />
@@ -107,7 +134,7 @@ export function ConvertPanel({ job, onDone }: { job: JobRecord; onDone: (next: J
         </span>
       </label>
 
-      <button type="button" className="btn btn--primary btn--wide" onClick={convert} disabled={busy}>
+      <button type="button" className="btn btn--primary btn--wide" onClick={() => void convert()} disabled={busy}>
         {busy ? <Loader2 className="spin" size={18} /> : ready ? <RefreshCcw size={18} /> : <ScanText size={18} />}
         {busy ? "রূপান্তর চলছে…" : ready ? "আবার রূপান্তর" : "Word-এ রূপান্তর করুন"}
       </button>

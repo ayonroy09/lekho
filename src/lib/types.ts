@@ -1,5 +1,5 @@
-export type TextSource = "unicode" | "bijoy" | "empty";
-export type PageQuality = "clean" | "repaired" | "empty";
+export type TextSource = "unicode" | "bijoy" | "ocr" | "empty";
+export type PageQuality = "clean" | "repaired" | "empty" | "garbled";
 export type DocumentStatus = "uploaded" | "converting" | "ready" | "failed";
 export type SourceMode = "auto" | "unicode" | "bijoy";
 
@@ -18,6 +18,11 @@ export type PageReport = {
   tables: number;
   chars: number;
   note?: string;
+  /** OCR mean confidence for the page, 0-100, when the page was read by Tesseract. */
+  confidence?: number;
+  /** How many OCR passes that page needed. */
+  attempts?: number;
+  figures?: number;
 };
 
 export type DocumentStats = {
@@ -26,6 +31,9 @@ export type DocumentStats = {
   characters: number;
   lines: number;
   tables: number;
+  figures?: number;
+  /** Document-wide mean OCR confidence over the pages that needed OCR. */
+  confidence?: number;
 };
 
 export type DocumentReport = {
@@ -64,4 +72,6 @@ export type PageView = {
   words: number;
   tables: number;
   note: string | null;
+  confidence?: number;
+  attempts?: number;
 };
