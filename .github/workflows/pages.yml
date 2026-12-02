@@ -17,6 +17,10 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      # Both the build and the export check need the Pages subpath.
+      NEXT_PUBLIC_BASE_PATH: /${{ github.event.repository.name }}
+      NEXT_TELEMETRY_DISABLED: "1"
     steps:
       - uses: actions/checkout@v4
 
@@ -31,9 +35,6 @@ jobs:
         run: npm test
 
       - name: Build static site for the repository subpath
-        env:
-          NEXT_PUBLIC_BASE_PATH: /${{ github.event.repository.name }}
-          NEXT_TELEMETRY_DISABLED: "1"
         run: npm run build
 
       - name: Check the export
