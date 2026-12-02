@@ -1289,6 +1289,24 @@ select {
   color: var(--accent-deep);
 }
 
+@media (min-width: 980px) {
+  .prose-page {
+    max-width: 980px;
+    margin-inline: auto;
+  }
+
+  .prose-page .credit-list {
+    display: block;
+    columns: 2;
+    column-gap: 48px;
+  }
+
+  .prose-page .credit-list li {
+    break-inside: avoid;
+    margin-bottom: 16px;
+  }
+}
+
 /* Footer */
 
 .site-footer {
