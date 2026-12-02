@@ -6,10 +6,12 @@ import { ArrowLeft, FileDown, Loader2 } from "lucide-react";
 import { ConvertPanel } from "@/components/convert-panel";
 import { BeforeConvert } from "@/components/before-convert";
 import { ProofSheet } from "@/components/proof-sheet";
+import { ProofReader } from "@/components/proof-reader";
 import { downloadDocx } from "@/lib/jobs";
 import { getJob, type JobRecord } from "@/lib/store";
 import { formatBytes } from "@/lib/format";
 import { DocumentTools } from "@/components/document-tools";
+import { ExportBar } from "@/components/export-bar";
 
 export function Studio({ id }: { id: string }) {
   const [job, setJob] = useState<JobRecord | null | undefined>(undefined);
@@ -104,16 +106,25 @@ export function Studio({ id }: { id: string }) {
             }}
           />
           {job.status === "ready" && (
-            <DocumentTools
-              filename={job.filename}
-              pages={job.pages.map((page) => ({ pageNumber: page.pageNumber, text: page.text }))}
-            />
+            <>
+              <DocumentTools
+                filename={job.filename}
+                pages={job.pages.map((page) => ({ pageNumber: page.pageNumber, text: page.text }))}
+              />
+              <ProofReader job={job} onCorrected={setJob} />
+            </>
           )}
         </div>
 
         <div className="studio__main">
           {job.status === "ready" && job.pages.length > 0 && fileUrl ? (
-            <ProofSheet document={job} pages={job.pages} fileUrl={fileUrl} onDownload={() => downloadDocx(job)} />
+            <>
+              <ProofSheet document={job} pages={job.pages} fileUrl={fileUrl} onDownload={() => downloadDocx(job)} />
+              <ExportBar
+                filename={job.filename}
+                pages={job.pages.map((page) => ({ pageNumber: page.pageNumber, text: page.text }))}
+              />
+            </>
           ) : fileUrl ? (
             <BeforeConvert document={job} fileUrl={fileUrl} />
           ) : (

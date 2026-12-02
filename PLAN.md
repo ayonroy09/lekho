@@ -118,9 +118,9 @@ Acceptance: a scan of a Bangla page converts with readable text and the report s
 
 Goal: the converted text can be corrected and understood without leaving the studio.
 
-- [ ] Bangla Academy–style orthography checks (rules + lexicon) with accept/reject edits
-- [ ] Spell suggestions, numbers/dates normalisation, repeated-word and punctuation checks
-- [ ] Translation via an env-gated model provider, with the key never exposed to the browser
+- [x] Bangla Academy–style orthography checks (rules + lexicon) with accept/reject edits
+- [x] Spell suggestions, numbers/dates normalisation, repeated-word and punctuation checks
+- [x] Translation via an env-gated model provider, with the key never exposed to the browser
 
 Acceptance: issues are highlighted in the converted text, fixes apply to the DOCX, and translation
 either works with a configured key or says exactly which variable is missing.
@@ -129,7 +129,14 @@ either works with a configured key or says exactly which variable is missing.
 
 Goal: the studio reads, listens and scales.
 
-- [ ] Text-to-speech playback and downloadable audio (bn-BD voice detection)
-- [ ] Speech-to-text dictation into the document
-- [ ] Batch queue, EPUB/Markdown export, shareable read-only link
+- [x] Text-to-speech playback and downloadable audio (bn-BD voice detection)
+- [x] Speech-to-text dictation into the document
+- [x] Batch queue, EPUB/Markdown export, shareable read-only link
 - [ ] Auth and object storage for hosted multi-user use
+
+### Why the last box is open
+
+The site is a static export on GitHub Pages: there is no server to hold a session or a bucket, so
+accounts and hosted storage would need a backend (Supabase or similar) plus its keys, and would
+make the privacy promise weaker. It stays planned for a hosted edition, not for this build. The
+share link covers the read-only case without an account.

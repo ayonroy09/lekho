@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ArrowRight, Check, Clock3, ShieldCheck, Sparkles, Type } from "lucide-react";
 import { UploadForm } from "@/components/upload-form";
+import { BatchUpload } from "@/components/batch-upload";
 import { RecentDocuments } from "@/components/recent-documents";
 
 export default function HomePage() {
@@ -35,6 +36,7 @@ export default function HomePage() {
             </p>
           </div>
           <UploadForm />
+          <BatchUpload />
         </div>
       </section>
 

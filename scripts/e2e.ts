@@ -76,8 +76,9 @@ try {
   check("home page is served", home.status === 200, `status ${home.status}`);
   check("home page carries the studio heading", homeHtml.includes("PDF-এর বাংলা"));
   check("home page ships the upload control", /type="file"/.test(homeHtml));
+  check("home page offers the batch queue", homeHtml.includes("ব্যাচ রূপান্তর"));
 
-  for (const route of ["/studio/", "/library/", "/tools/", "/credits/"]) {
+  for (const route of ["/studio/", "/library/", "/tools/", "/credits/", "/share/"]) {
     const response = await fetch(`${site}${route}`);
     check(`${route} is served`, response.status === 200, `status ${response.status}`);
   }

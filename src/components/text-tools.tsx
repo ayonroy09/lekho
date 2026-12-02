@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Languages, Loader2, Mic, MicOff, Sparkles, Volume2, VolumeX, Wrench } from "lucide-react";
 import { applySafeFixes, checkText, textStats } from "@/lib/spelling";
+import { KEY_VARIABLE, PROXY_VARIABLE, TranslationError, translateText } from "@/lib/translate";
 
 type Tab = "check" | "speak" | "listen" | "translate";
 
@@ -19,6 +20,7 @@ export function TextTools({ text, filename }: { text: string; filename: string }
   const [note, setNote] = useState<string | null>(null);
   const [edited, setEdited] = useState(text);
   const [translated, setTranslated] = useState<string>("");
+  const [engine, setEngine] = useState<"model" | "public" | null>(null);
   const [direction, setDirection] = useState<"bn-en" | "en-bn">("bn-en");
   const [heard, setHeard] = useState<string>("");
   const [speaking, setSpeaking] = useState(false);
@@ -88,18 +90,18 @@ export function TextTools({ text, filename }: { text: string; filename: string }
     setNote(null);
     setTranslated("");
     try {
-      const pair = direction === "bn-en" ? "bn|en" : "en|bn";
-      const chunks = source.replace(/\s+/g, " ").slice(0, 900);
-      const response = await fetch(
-        `https://api.mymemory.translated.net/get?q=${encodeURIComponent(chunks)}&langpair=${pair}`,
-      );
-      if (!response.ok) throw new Error(`অনুবাদ সার্ভিস ${response.status} ফিরিয়ে দিয়েছে।`);
-      const payload = (await response.json()) as { responseData?: { translatedText?: string }; responseStatus?: number };
-      const output = payload.responseData?.translatedText;
-      if (!output) throw new Error("অনুবাদ খালি ফিরে এসেছে।");
-      setTranslated(output);
+      const result = await translateText({ text: source, direction });
+      setTranslated(result.text);
+      setEngine(result.engine);
+      setNote(result.hint);
     } catch (error) {
-      setNote(error instanceof Error ? error.message : "অনুবাদ ব্যর্থ হয়েছে।");
+      setNote(
+        error instanceof TranslationError && error.missing
+          ? `${error.message} (${error.missing})`
+          : error instanceof Error
+            ? error.message
+            : "অনুবাদ ব্যর্থ হয়েছে।",
+      );
     } finally {
       setWorking(null);
     }
@@ -222,7 +224,14 @@ export function TextTools({ text, filename }: { text: string; filename: string }
             {working === "translate" ? <Loader2 className="spin" size={16} /> : <Languages size={16} />}
             অনুবাদ করুন
           </button>
-          {translated && <textarea className="textarea" rows={5} readOnly value={translated} />}
+          {translated && (
+            <>
+              <p className="tools__hint">
+                {engine === "model" ? "মডেল দিয়ে অনুবাদ" : `সর্বজনীন অনুবাদ (${PROXY_VARIABLE} নেই — চাবি ${KEY_VARIABLE} শুধু সার্ভারে)`}
+              </p>
+              <textarea className="textarea" rows={5} readOnly value={translated} />
+            </>
+          )}
         </div>
       )}
 

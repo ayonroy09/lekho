@@ -19,6 +19,7 @@ export type OcrOptions = {
   attempts?: number;
 };
 
+/** 2× A4 is about 144 dpi; measured better than 216 dpi on a real Bangla scan, so it stays. */
 const RENDER_SCALE = 2;
 const BENGALI = /[\u0980-\u09FF]/;
 /** Below this the page is treated as a miss and read again with other settings. */
@@ -47,7 +48,7 @@ async function createOcrWorker(): Promise<Worker> {
 
 /** Passes tried in order: normal page segmentation, then dense single-column pages. */
 const PASSES: Array<{ options: Record<string, string> }> = [
-  { options: { tessedit_pageseg_mode: "3" } },
+  { options: { tessedit_pageseg_mode: "3", preserve_interword_spaces: "1" } },
   { options: { tessedit_pageseg_mode: "6", preserve_interword_spaces: "1" } },
   { options: { tessedit_pageseg_mode: "4" } },
 ];
@@ -142,8 +143,42 @@ export async function ocrPageImage(bytes: Uint8Array, pageNumber: number): Promi
   }
 }
 
-type OcrLine = { text?: string; bbox?: { x0: number; y0: number; x1: number; y1: number }; confidence?: number };
-type OcrPage = { lines?: OcrLine[]; blocks?: Array<{ paragraphs?: Array<{ lines?: OcrLine[] }> }> };
+type OcrLine = {
+  text?: string;
+  bbox?: { x0: number; y0: number; x1: number; y1: number };
+  confidence?: number;
+  words?: Array<{ text?: string; bbox?: { x0: number; y0: number; x1: number; y1: number } }>;
+};
+type OcrPage = {
+  lines?: OcrLine[];
+  blocks?: Array<{ paragraphs?: Array<{ lines?: OcrLine[] }> }>;
+};
+
+/** Gaps wider than this fraction of the line height are column separators, not word spaces. */
+const CELL_GAP_RATIO = 0.9;
+
+function lineCells(words: NonNullable<OcrLine["words"]>, height: number): Array<{ text: string; x0: number; x1: number }> {
+  const boxes = words
+    .filter((word) => (word.text ?? "").trim() && word.bbox)
+    .map((word) => ({
+      text: (word.text ?? "").trim(),
+      x0: word.bbox!.x0 / RENDER_SCALE,
+      x1: word.bbox!.x1 / RENDER_SCALE,
+    }))
+    .sort((left, right) => left.x0 - right.x0);
+  const cells: Array<{ text: string; x0: number; x1: number }> = [];
+  const gapLimit = Math.max(8, height * CELL_GAP_RATIO);
+  for (const box of boxes) {
+    const last = cells[cells.length - 1];
+    if (last && box.x0 - last.x1 <= gapLimit) {
+      last.text = `${last.text} ${box.text}`;
+      last.x1 = box.x1;
+    } else {
+      cells.push({ ...box });
+    }
+  }
+  return cells.filter((cell) => cell.text.length > 0);
+}
 
 function toLines(data: unknown, canvasHeight: number): TextLine[] {
   const page = data as OcrPage;
@@ -164,9 +199,11 @@ function toLines(data: unknown, canvasHeight: number): TextLine[] {
         bold: false,
       };
       const bangla = BENGALI.test(text);
+      // Words carry their own boxes, so a table row becomes real cells instead of one long line.
+      const cells = line.words && line.words.length > 1 ? lineCells(line.words, height / RENDER_SCALE) : [{ text, x0: span.x, x1: span.x + span.width }];
       return {
         spans: [span],
-        cells: [{ text, x0: span.x, x1: span.x + span.width }],
+        cells,
         text,
         x0: span.x,
         x1: span.x + span.width,
