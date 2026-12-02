@@ -58,7 +58,8 @@ describe("PDF -> DOCX conversion", () => {
     expect(existsSync("public/tesseract/worker.min.js")).toBe(true);
     expect(existsSync("public/tesseract/tesseract-core-lstm.wasm.js")).toBe(true);
     expect(existsSync("public/tessdata/ben.traineddata")).toBe(true);
-    expect(ocrAssetPath("tesseract")).toBe("/tesseract");
-    expect(ocrAssetPath("tessdata")).toBe("/tessdata");
+    const base = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
+    expect(ocrAssetPath("tesseract")).toBe(`${base}/tesseract`);
+    expect(ocrAssetPath("tessdata")).toBe(`${base}/tessdata`);
   });
 });
