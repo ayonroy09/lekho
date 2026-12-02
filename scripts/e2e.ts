@@ -9,6 +9,9 @@ import { extname, join, normalize } from "node:path";
  */
 
 const ROOT = join(process.cwd(), "out");
+/** GitHub Pages serves a project site under /<repo>/, and `next build` bakes that into every URL
+ *  when NEXT_PUBLIC_BASE_PATH is set. Strip it here so the check reproduces the deployed layout. */
+const BASE_PATH = (process.env.NEXT_PUBLIC_BASE_PATH ?? "").replace(/\/$/, "");
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -23,7 +26,16 @@ const TYPES: Record<string, string> = {
 
 const server = createServer(async (request, response) => {
   const url = new URL(request.url ?? "/", "http://127.0.0.1");
-  let path = normalize(join(ROOT, decodeURIComponent(url.pathname)));
+  let pathname = decodeURIComponent(url.pathname);
+  if (BASE_PATH) {
+    if (pathname !== BASE_PATH && !pathname.startsWith(`${BASE_PATH}/`)) {
+      response.writeHead(404, { "content-type": TYPES[".html"] });
+      response.end(await readFile(join(ROOT, "404.html"), "utf8").catch(() => "not found"));
+      return;
+    }
+    pathname = pathname.slice(BASE_PATH.length) || "/";
+  }
+  let path = normalize(join(ROOT, pathname));
   if (!path.startsWith(ROOT)) {
     response.writeHead(403).end();
     return;
@@ -56,20 +68,21 @@ function check(name: string, ok: boolean, detail = "") {
 
 await new Promise<void>((resolve) => server.listen(3210, "127.0.0.1", resolve));
 const base = "http://127.0.0.1:3210";
+const site = `${base}${BASE_PATH}`;
 
 try {
-  const home = await fetch(`${base}/`);
+  const home = await fetch(`${site}/`);
   const homeHtml = await home.text();
   check("home page is served", home.status === 200, `status ${home.status}`);
   check("home page carries the studio heading", homeHtml.includes("PDF-এর বাংলা"));
   check("home page ships the upload control", /type="file"/.test(homeHtml));
 
   for (const route of ["/studio/", "/library/", "/tools/", "/credits/"]) {
-    const response = await fetch(`${base}${route}`);
+    const response = await fetch(`${site}${route}`);
     check(`${route} is served`, response.status === 200, `status ${response.status}`);
   }
 
-  const worker = await fetch(`${base}/pdf.worker.min.mjs`);
+  const worker = await fetch(`${site}/pdf.worker.min.mjs`);
   const workerBody = await worker.text();
   check("pdf.js worker is published", worker.status === 200 && workerBody.length > 100_000, `${workerBody.length} bytes`);
 
@@ -83,7 +96,7 @@ try {
   const code = await Promise.all(scripts.map((script) => fetch(`${base}${script}`).then((response) => response.text())));
   check("no leftover API calls in the client bundle", !(homeHtml + code.join("")).includes("/api/documents"));
 
-  const missing = await fetch(`${base}/nope/`);
+  const missing = await fetch(`${site}/nope/`);
   check("unknown route returns 404", missing.status === 404, `status ${missing.status}`);
 } finally {
   server.close();
