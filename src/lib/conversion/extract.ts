@@ -70,23 +70,6 @@ export function countWords(text: string): number {
   return text.trim().length === 0 ? 0 : text.trim().split(BENGALI_WORD).length;
 }
 
-function modeSize(lines: TextLine[]): number {
-  const buckets = new Map<number, number>();
-  for (const line of lines) {
-    const key = Math.round(line.size * 2) / 2;
-    buckets.set(key, (buckets.get(key) ?? 0) + line.text.length);
-  }
-  let best = 10;
-  let bestWeight = -1;
-  for (const [size, weight] of buckets) {
-    if (weight > bestWeight) {
-      best = size;
-      bestWeight = weight;
-    }
-  }
-  return best;
-}
-
 function joinSpans(spans: TextSpan[]): string {
   const sorted = [...spans].sort((a, b) => a.x - b.x);
   let text = "";
@@ -130,7 +113,7 @@ function buildLines(items: PdfItem[], styles: PdfTextContent["styles"]): TextLin
   const spans: TextSpan[] = [];
   for (const item of items) {
     if (!item.str || !item.str.trim()) continue;
-    const [a, b, c, d, e, f] = item.transform;
+    const [, b, c, d, e, f] = item.transform;
     if (Math.abs(b) > 0.01 || Math.abs(c) > 0.01) continue;
     const size = Math.hypot(c, d) || item.height || 10;
     const family = styles[item.fontName]?.fontFamily ?? "";

@@ -111,6 +111,7 @@ LEKHO_DATA_DIR=/var/lib/lekho PORT=8080 npm start
 ### ৬. পরীক্ষা চালানো
 
 ```bash
+npm run lint                        # ESLint (Next.js নিয়ম)
 npm run typecheck                   # TypeScript টাইপ চেক
 npm test                            # Vitest: Bijoy ম্যাপিং + রূপান্তর
 npm run build && npm run test:e2e   # আসল HTTP API-তে এন্ড-টু-এন্ড
@@ -185,8 +186,8 @@ VPS, বা Docker সহ সার্ভার। Vercel-এর মতো serve
 
 ## অবদান ও যোগাযোগ
 
-বাগ পেলে বা নতুন কিছু চাইলে এই রিপোতে GitHub Issue খুলুন। কোড বদলানোর পর `npm run typecheck`, `npm test`,
-`npm run build` — তিনটে চালিয়ে নিশ্চিত করুন।
+বাগ পেলে বা নতুন কিছু চাইলে এই রিপোতে GitHub Issue খুলুন। কোড বদলানোর পর `npm run lint`, `npm run typecheck`,
+`npm test`, `npm run build` — চারটে চালিয়ে নিশ্চিত করুন।
 
 ## লাইসেন্স
 

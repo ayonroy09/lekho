@@ -2,15 +2,26 @@
   "name": "lekho",
   "version": "0.1.0",
   "private": true,
-  "repository": { "type": "git", "url": "https://github.com/ayonroy09/lekho" },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ayonroy09/lekho"
+  },
   "homepage": "https://github.com/ayonroy09/lekho#readme",
-  "keywords": ["bangla", "bengali", "pdf", "docx", "bijoy", "ocr"],
+  "keywords": [
+    "bangla",
+    "bengali",
+    "pdf",
+    "docx",
+    "bijoy",
+    "ocr"
+  ],
   "description": "Lekho — a Bengali document studio: PDF to editable Word without breaking Bangla.",
   "license": "MIT",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
+    "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "tsx scripts/e2e.ts",
@@ -33,6 +44,8 @@
     "@types/node": "^24.10.1",
     "@types/react": "^19.2.5",
     "@types/react-dom": "^19.2.3",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "^16.4.6",
     "tailwindcss": "^4.1.17",
     "tsx": "^4.20.6",
     "typescript": "^5.9.3",

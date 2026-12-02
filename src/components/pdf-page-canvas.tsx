@@ -30,13 +30,14 @@ function withTimeout<T>(value: Promise<T>, milliseconds: number): Promise<T> {
 
 export function PdfPageCanvas({ documentId, pageNumber }: { documentId: string; pageNumber: number }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [state, setState] = useState<"loading" | "ready" | "error">("loading");
+  const [result, setResult] = useState<{ key: string; state: "ready" | "error" } | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const key = `${documentId}:${pageNumber}:${attempt}`;
+  const state: "loading" | "ready" | "error" = result?.key === key ? result.state : "loading";
 
   useEffect(() => {
     let cancelled = false;
     let renderTask: { cancel: () => void } | null = null;
-    setState("loading");
 
     (async () => {
       try {
@@ -65,11 +66,11 @@ export function PdfPageCanvas({ documentId, pageNumber }: { documentId: string; 
         const task = page.render({ canvas, canvasContext: context, viewport });
         renderTask = task;
         await task.promise;
-        if (!cancelled) setState("ready");
+        if (!cancelled) setResult({ key, state: "ready" });
       } catch (error) {
         if (!cancelled && (error as { name?: string })?.name !== "RenderingCancelledException") {
           console.warn("PDF preview failed", error);
-          setState("error");
+          setResult({ key, state: "error" });
         }
       }
     })();
@@ -78,7 +79,7 @@ export function PdfPageCanvas({ documentId, pageNumber }: { documentId: string; 
       cancelled = true;
       renderTask?.cancel();
     };
-  }, [documentId, pageNumber, attempt]);
+  }, [documentId, pageNumber, key]);
 
   return (
     <div className="canvas-frame">
