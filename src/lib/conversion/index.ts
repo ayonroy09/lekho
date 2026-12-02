@@ -7,8 +7,8 @@ import type {
   PreviewBlock,
   TextSource,
 } from "@/lib/types";
-import { buildDocx } from "./docx";
-import { extractPdf, type ExtractedDocument } from "./extract";
+import { buildDocx, type PageImage } from "./docx";
+import { extractPdf, type ExtractedDocument, type ExtractedPage, type TextLine } from "./extract";
 import { buildBlocks } from "./layout";
 
 export class ConversionError extends Error {
@@ -19,8 +19,18 @@ export class ConversionError extends Error {
   }
 }
 
+export type Progress = (message: string, ratio?: number) => void;
+
+export type ConvertOptions = DocumentOptions & {
+  /** Read pages that have no text layer with in-browser OCR (Bengali + English). */
+  ocr?: boolean;
+  /** Put every original page beside the converted text in the Word file. */
+  pageImages?: boolean;
+  onProgress?: Progress;
+};
+
 export type ConversionResult = {
-  docx: Buffer;
+  docx: Blob;
   source: TextSource;
   stats: DocumentStats;
   report: DocumentReport;
@@ -42,16 +52,33 @@ const qualityNote = (quality: PageQuality, source: TextSource): string | undefin
   return undefined;
 };
 
+function applyOcr(page: ExtractedPage, lines: TextLine[], text: string, width: number): ExtractedPage {
+  return {
+    ...page,
+    lines,
+    text,
+    source: "unicode",
+    quality: text.length > 0 ? "clean" : "empty",
+    note: text.length > 0 ? "স্ক্যান করা পাতা — OCR দিয়ে পড়া হয়েছে" : "OCR কিছু পড়তে পারেনি",
+    chars: text.length,
+    words: text.split(/\s+/).filter(Boolean).length,
+    left: 56,
+    right: width - 56,
+  };
+}
+
 export async function convertPdf(
   filename: string,
   bytes: Uint8Array,
-  options: DocumentOptions,
+  options: ConvertOptions,
 ): Promise<ConversionResult> {
-  if (bytes.byteLength === 0) throw new ConversionError("EMPTY_FILE", "The uploaded file is empty.");
+  if (bytes.byteLength === 0) throw new ConversionError("EMPTY_FILE", "The file is empty.");
 
+  const progress = options.onProgress ?? (() => {});
   const extractStarted = Date.now();
   let extracted: ExtractedDocument;
   try {
+    progress("PDF পড়া হচ্ছে", 0.05);
     extracted = await extractPdf(bytes, options.source);
   } catch (error) {
     console.error("PDF extraction failed", error);
@@ -59,18 +86,59 @@ export async function convertPdf(
   }
   const extractMs = Date.now() - extractStarted;
 
-  if (extracted.source === "empty" || extracted.pages.every((page) => page.quality === "empty")) {
-    throw new ConversionError(
-      "NO_TEXT",
-      "এই PDF-এ কোনো লেখার স্তর নেই — সম্ভবত স্ক্যান করা কপি। OCR পরবর্তী ধাপে আসছে।",
-    );
+  const scanned = extracted.pages.filter((page) => page.quality === "empty");
+  if (scanned.length > 0 && options.ocr) {
+    try {
+      const { ocrPages } = await import("./ocr");
+      const results = await ocrPages(
+        bytes,
+        scanned.map((page) => page.number),
+        (message, ratio) => progress(message, ratio === undefined ? undefined : 0.1 + ratio * 0.6),
+      );
+      const byNumber = new Map(results.map((result) => [result.pageNumber, result]));
+      extracted = {
+        ...extracted,
+        pages: extracted.pages.map((page) => {
+          const result = byNumber.get(page.number);
+          return result ? applyOcr(page, result.lines, result.text, page.width) : page;
+        }),
+      };
+    } catch (error) {
+      console.error("OCR failed", error);
+      extracted = {
+        ...extracted,
+        warnings: [...extracted.warnings, "OCR ব্যর্থ হয়েছে — স্ক্যান করা পাতাগুলো ছবি হিসেবে রাখা হয়েছে।"],
+      };
+    }
   }
 
+  if (extracted.pages.every((page) => page.quality === "empty")) {
+    throw new ConversionError(
+      "NO_TEXT",
+      scanned.length > 0
+        ? "এই PDF-এ কোনো লেখার স্তর নেই এবং OCR কিছু পড়তে পারেনি। পাতাগুলো স্পষ্ট স্ক্যান করা হয়েছে কিনা দেখুন।"
+        : "এই PDF-এ কোনো লেখা পাওয়া যায়নি।",
+    );
+  }
   const typesetStarted = Date.now();
   const layouts = extracted.pages.map((page) => buildBlocks(page));
   const blocksByPage = layouts.map((layout) => layout.blocks);
   const tableCount = layouts.reduce((sum, layout) => sum + layout.tables, 0);
-  const built = await buildDocx({ filename, pages: extracted.pages, blocksByPage, title: filename });
+
+  let pageImages: Array<PageImage | undefined> | undefined;
+  if (options.pageImages) {
+    progress("মূল পাতাগুলোর ছবি তৈরি হচ্ছে", 0.75);
+    try {
+      const { renderPageImages } = await import("./render");
+      pageImages = await renderPageImages(bytes);
+    } catch (error) {
+      console.error("Page rendering failed", error);
+      extracted = { ...extracted, warnings: [...extracted.warnings, "মূল পাতার ছবি তৈরি করা যায়নি।"] };
+    }
+  }
+
+  progress("Word ফাইল তৈরি হচ্ছে", 0.9);
+  const built = await buildDocx({ filename, pages: extracted.pages, blocksByPage, title: filename, pageImages });
   const typesetMs = Date.now() - typesetStarted;
 
   const previewBlocks = (blocks: ReturnType<typeof buildBlocks>["blocks"]): PreviewBlock[] =>
@@ -122,7 +190,7 @@ export async function convertPdf(
   };
 
   const report: DocumentReport = {
-    engine: "lekho-pdfjs-docx/0.1",
+    engine: "lekho-pdfjs-docx/0.2",
     source: extracted.source,
     pageCount: extracted.pageCount,
     totals: stats,
@@ -131,6 +199,7 @@ export async function convertPdf(
     pages: pageReports,
   };
 
+  progress("সম্পন্ন", 1);
   return {
     docx: built.buffer,
     source: extracted.source,

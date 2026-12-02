@@ -1,14 +1,9 @@
 import Link from "next/link";
 import { ArrowRight, Check, Clock3, ShieldCheck, Sparkles, Type } from "lucide-react";
 import { UploadForm } from "@/components/upload-form";
-import { DocumentRow } from "@/components/document-row";
-import { listDocuments } from "@/lib/documents";
-
-export const dynamic = "force-dynamic";
+import { RecentDocuments } from "@/components/recent-documents";
 
 export default function HomePage() {
-  const documents = listDocuments(6);
-
   return (
     <div className="shell">
       <section className="hero">
@@ -31,12 +26,12 @@ export default function HomePage() {
                 <Type size={15} aria-hidden="true" /> ANSI → ইউনিকোড
               </li>
               <li>
-                <ShieldCheck size={15} aria-hidden="true" /> টেবিল থেকে টেবিল
+                <ShieldCheck size={15} aria-hidden="true" /> ফাইল ডিভাইস ছাড়ে না
               </li>
             </ul>
             <p className="hero__footnote">
-              এখন লেখার স্তরসহ PDF-এ সবচেয়ে ভালো কাজ করে। স্ক্যান করা কপির OCR, ছবি ও বানান পরীক্ষা পরের ধাপে —
-              যা নেই, তার প্রতিশ্রুতি দিই না।
+              কোনো অ্যাকাউন্ট নেই, কোনো সার্ভার নেই — পুরো রূপান্তর আপনার ব্রাউজারেই চলে। স্ক্যান করা পাতা OCR দিয়ে
+              পড়া হয়, আর বানান যাচাই, পড়ে শোনানো ও অনুবাদ আলাদা টুলে আছে।
             </p>
           </div>
           <UploadForm />
@@ -55,30 +50,31 @@ export default function HomePage() {
           <li>
             <div className="step__num">০১</div>
             <h3>নথি জমা</h3>
-            <p>PDF বাছুন বা টেনে ছাড়ুন। ২০ MB পর্যন্ত, ফাইল আপনার মেশিনেই থাকে — কোনো তৃতীয় পক্ষে যায় না।</p>
+            <p>PDF বাছুন বা টেনে ছাড়ুন। ফাইল আপনার ব্রাউজারেই থাকে — কোনো সার্ভারে আপলোড হয় না।</p>
           </li>
           <li>
             <div className="step__num">০২</div>
             <h3>লেখা পড়া ও মেরামত</h3>
             <p>
-              প্রতি পাতার লেখা, ফন্ট ও অবস্থান পড়া হয়। পুরোনো Bijoy/SutonnyMJ হলে ANSI গ্লিফ ইউনিকোডে ফেরে —
-              পাশাপাশি মিলিয়ে দেখা যায়।
+              প্রতি পাতার লেখা, ফন্ট ও অবস্থান পড়া হয়। পুরোনো Bijoy/SutonnyMJ হলে ANSI গ্লিফ ইউনিকোডে ফেরে,
+              স্ক্যান করা পাতা হলে OCR পড়ে — পাশাপাশি মিলিয়ে দেখা যায়।
             </p>
           </li>
           <li>
             <div className="step__num">০৩</div>
             <h3>Word ও প্রুফ</h3>
             <p>
-              শিরোনাম, অনুচ্ছেদ, টেবিল ও পৃষ্ঠা-বিভাজনসহ .docx নামান। Word-এ লেখা সম্পাদনাযোগ্য টেক্সট, ছবির
-              টুকরো নয়।
+              শিরোনাম, অনুচ্ছেদ, টেবিল ও পৃষ্ঠা-বিভাজনসহ .docx নামান — চাইলে মূল পাতার ছবিও সঙ্গে। Word-এ লেখা
+              সম্পাদনাযোগ্য টেক্সট, ছবির টুকরো নয়।
             </p>
           </li>
         </ol>
         <p className="scope-note">
           <Clock3 size={15} aria-hidden="true" />
           <span>
-            এই সংস্করণে আছে: লেখার স্তরসহ PDF → DOCX, টেবিল শনাক্তকরণ, ANSI মেরামত, পাশাপাশি প্রুফ। পরের ধাপে
-            আসছে: OCR, ছবি/শেপ, বাংলা বানান ও ব্যাকরণ, অনুবাদ, ভয়েস।
+            যা আছে: লেখার স্তরসহ PDF → DOCX, টেবিল, ANSI মেরামত, পাশাপাশি প্রুফ, OCR (বাংলা+ইংরেজি), মূল পাতার ছবি,
+            বানান-কাঠামো যাচাই, পড়ে শোনানো, ভয়েস ইনপুট ও অনুবাদ। যা এখনো নেই: হাতে আঁকা ছবি/শেপ আলাদা করে
+            সম্পাদনাযোগ্য করা, আর পূর্ণ ব্যাকরণ পরীক্ষা।
           </span>
         </p>
       </section>
@@ -102,30 +98,22 @@ export default function HomePage() {
             <span className="eyebrow">ডেস্ক</span>
             <h2>সাম্প্রতিক নথি</h2>
           </div>
-          {documents.length > 0 ? <Link href="/library">সব নথি দেখুন →</Link> : <p>প্রথম নথি জমা দিলে এখানে জমা থাকবে।</p>}
+          <Link href="/library">সব নথি দেখুন →</Link>
         </div>
-
-        {documents.length === 0 ? (
-          <div className="empty-state">
-            <Sparkles size={22} style={{ color: "var(--accent)" }} aria-hidden="true" />
-            <h3 style={{ marginTop: 8 }}>ডেস্ক এখন ফাঁকা</h3>
-            <p>উপরের বাক্সে একটা বাংলা PDF ছাড়ুন। রূপান্তরের পর নথিটি এখানেই থেকে যাবে, আবার খুলে দেখতে পারবেন।</p>
-          </div>
-        ) : (
-          <div className="doc-list">
-            {documents.map((document) => (
-              <DocumentRow key={document.id} document={document} />
-            ))}
-          </div>
-        )}
-        {documents.length > 0 && (
-          <p style={{ marginTop: 16, fontSize: 12.5, color: "var(--muted)" }}>
-            সব নথি এই মেশিনের SQLite ডেটাবেসে থাকে।{" "}
-            <Link href="/library" style={{ color: "var(--accent-deep)" }}>
-              লাইব্রেরি খুলুন <ArrowRight size={12} style={{ display: "inline" }} />
-            </Link>
-          </p>
-        )}
+        <RecentDocuments />
+        <p style={{ marginTop: 16, fontSize: 12.5, color: "var(--muted)" }}>
+          নথিগুলো এই ব্রাউজারের IndexedDB-তে থাকে — অ্যাপটি কেবল স্ট্যাটিক ফাইল, তাই কোনো সার্ভারে কিছু জমা হয় না।{" "}
+          <Link href="/library" style={{ color: "var(--accent-deep)" }}>
+            লাইব্রেরি খুলুন <ArrowRight size={12} style={{ display: "inline" }} />
+          </Link>
+        </p>
+        <p style={{ marginTop: 8, fontSize: 12.5, color: "var(--muted)" }}>
+          <Sparkles size={12} style={{ display: "inline", marginRight: 4 }} aria-hidden="true" />
+          লেখা নিয়ে আরও:{" "}
+          <Link href="/tools/" style={{ color: "var(--accent-deep)" }}>
+            বানান যাচাই, পড়ে শোনানো, ভয়েস ইনপুট ও অনুবাদ
+          </Link>
+        </p>
       </section>
     </div>
   );

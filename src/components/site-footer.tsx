@@ -18,6 +18,7 @@ export function SiteFooter() {
           <p className="footer-heading">চলাচল</p>
           <Link href="/">স্টুডিও</Link>
           <Link href="/library">লাইব্রেরি</Link>
+          <Link href="/tools/">লেখার টুল</Link>
           <Link href="/credits">ক্রেডিট ও লাইসেন্স</Link>
           <a href="https://github.com/ayonroy09/lekho" target="_blank" rel="noreferrer">
             GitHub-এ দেখুন

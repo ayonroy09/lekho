@@ -4,6 +4,7 @@ import { useRef, useState, type DragEvent } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, FileText, FileUp, Loader2, X } from "lucide-react";
 import { formatBytes } from "@/lib/format";
+import { saveUpload } from "@/lib/jobs";
 
 const MAX_BYTES = 20 * 1024 * 1024;
 
@@ -41,14 +42,8 @@ export function UploadForm() {
     setBusy(true);
     setError(null);
     try {
-      const body = new FormData();
-      body.append("file", file);
-      const response = await fetch("/api/documents", { method: "POST", body });
-      const payload = (await response.json()) as { document?: { id: string }; error?: string };
-      if (!response.ok || !payload.document) {
-        throw new Error(payload.error ?? "আপলোড ব্যর্থ হয়েছে।");
-      }
-      router.push(`/d/${payload.document.id}`);
+      const job = await saveUpload(file);
+      router.push(`/studio/?id=${job.id}`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "আপলোড ব্যর্থ হয়েছে।");
       setBusy(false);
@@ -117,7 +112,7 @@ export function UploadForm() {
       <div className="upload-actions">
         <button type="button" className="btn btn--primary" onClick={upload} disabled={!file || busy}>
           {busy ? <Loader2 className="spin" size={18} aria-hidden="true" /> : <ArrowRight size={18} aria-hidden="true" />}
-          {busy ? "আপলোড হচ্ছে…" : "জমা দিয়ে এগিয়ে যান"}
+          {busy ? "আপলোড হচ্ছে…" : "রূপান্তরে যান"}
         </button>
       </div>
 

@@ -5,8 +5,8 @@ import { convertPdf } from "@/lib/conversion";
 
 const fixture = readFileSync("tests/fixtures/bangla-sample.pdf");
 
-async function documentXml(buffer: Buffer): Promise<string> {
-  const zip = await JSZip.loadAsync(buffer);
+async function documentXml(blob: Blob): Promise<string> {
+  const zip = await JSZip.loadAsync(await blob.arrayBuffer());
   const xml = await zip.file("word/document.xml")?.async("string");
   if (!xml) throw new Error("document.xml missing");
   return xml;

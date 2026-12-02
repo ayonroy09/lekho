@@ -3,7 +3,8 @@ import { convertBijoy } from "./bijoy";
 
 const BENGALI = /[\u0980-\u09FF]/g;
 const LATIN = /[A-Za-z]/g;
-const LEGACY_MARKERS = /[¡-ÿ¤§¨©ª¬®°±²³´µ¶·¸¹º»¼½¾¿À-ÿ]/g;
+const LEGACY_MARKERS = /[¡¢£¤¥¦§¨©ª«¬®¯°±²³´µ¶·¸¹º»¼½¾¿]/g;
+const ENGLISH_STOPWORD = /\b(the|and|for|with|from|this|that|are|was|were|not|you|your|have|has|will|been|they|their|which|there|about|into|than|then)\b/i;
 
 export type AnalyzedText = {
   text: string;
@@ -55,7 +56,15 @@ export function analyzeText(raw: string): AnalyzedText {
     return { text: normalizeUnicodeText(raw), source: "unicode", quality: "clean", repaired: false };
   }
 
-  if (markers >= 2 || (bengali === 0 && latin >= 4)) {
+  const looksEnglish = ENGLISH_STOPWORD.test(compact) || markers === 0 && countMatches(compact, /[aeiou]{2}|tion|ing\b|ment/gi) > latin * 0.12;
+  // Accented Latin letters with no Bijoy punctuation at all is a European language, not an ANSI page.
+  const hasAccentedLatin = /[\u00C0-\u024F]/.test(compact.replace(/[\u0980-\u09FF]/g, ""));
+  const legacyLikely =
+    markers >= 3 ||
+    (markers >= 1 && latin >= 4) ||
+    (bengali === 0 && latin >= 4 && latin === compact.replace(/[^A-Za-z]/g, "").length && !looksEnglish && !hasAccentedLatin);
+
+  if (legacyLikely) {
     const latinWords = compact.match(LATIN_WORD) ?? [];
     const protectedWords = latinWords.filter((word) => /[A-Z]{2,}|[a-z]{2,}[A-Z]/.test(word));
     let working = raw;
@@ -69,7 +78,9 @@ export function analyzeText(raw: string): AnalyzedText {
       converted = converted.split(`\uE200${index}\uE201`).join(word);
     });
     const repairedBengali = countMatches(converted, BENGALI);
-    if (repairedBengali >= 6) {
+    // A real Bijoy page turns almost all of its Latin glyphs into Bengali; anything less is prose
+    // that only looked legacy (English with accents, legal references, URLs).
+    if (repairedBengali >= 6 && repairedBengali >= latin * 0.5) {
       return {
         text: normalizeUnicodeText(converted),
         source: "bijoy",

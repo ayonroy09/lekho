@@ -3,16 +3,17 @@
 import { useEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { FileWarning, RotateCcw } from "lucide-react";
+import { BASE_PATH } from "@/lib/conversion/pdfjs";
 
 const cache = new Map<string, Promise<PDFDocumentProxy>>();
 
-async function loadDocument(id: string): Promise<PDFDocumentProxy> {
+async function loadDocument(id: string, url: string): Promise<PDFDocumentProxy> {
   const cached = cache.get(id);
   if (cached) return cached;
   const loading = (async () => {
     const pdfjs = await import("pdfjs-dist");
-    pdfjs.GlobalWorkerOptions.workerSrc = new URL("/pdf.worker.min.mjs", window.location.origin).toString();
-    return pdfjs.getDocument({ url: `/api/documents/${id}/file`, withCredentials: false }).promise;
+    pdfjs.GlobalWorkerOptions.workerSrc = `${BASE_PATH}/pdf.worker.min.mjs`;
+    return pdfjs.getDocument({ url, withCredentials: false }).promise;
   })();
   cache.set(id, loading);
   loading.catch(() => cache.delete(id));
@@ -28,7 +29,8 @@ function withTimeout<T>(value: Promise<T>, milliseconds: number): Promise<T> {
   ]);
 }
 
-export function PdfPageCanvas({ documentId, pageNumber }: { documentId: string; pageNumber: number }) {
+/** The PDF never leaves the browser, so the preview reads a blob URL the studio created. */
+export function PdfPageCanvas({ documentId, fileUrl, pageNumber }: { documentId: string; fileUrl: string; pageNumber: number }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [result, setResult] = useState<{ key: string; state: "ready" | "error" } | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -41,7 +43,7 @@ export function PdfPageCanvas({ documentId, pageNumber }: { documentId: string; 
 
     (async () => {
       try {
-        const pdf = await withTimeout(loadDocument(documentId), 20_000);
+        const pdf = await withTimeout(loadDocument(documentId, fileUrl), 20_000);
         if (cancelled) return;
         const page = await withTimeout(pdf.getPage(pageNumber), 10_000);
         if (cancelled) return;
@@ -79,7 +81,7 @@ export function PdfPageCanvas({ documentId, pageNumber }: { documentId: string; 
       cancelled = true;
       renderTask?.cancel();
     };
-  }, [documentId, pageNumber, key]);
+  }, [documentId, fileUrl, pageNumber, key]);
 
   return (
     <div className="canvas-frame">

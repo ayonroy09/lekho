@@ -3,6 +3,7 @@ import {
   BorderStyle,
   Document,
   Footer,
+  ImageRun,
   PageBreak,
   PageNumber,
   Packer,
@@ -52,12 +53,15 @@ function run(text: string, size: number, options: { bold?: boolean; color?: stri
 
 const tableBorder = { style: BorderStyle.SINGLE, size: 4, color: RULE };
 
+export type PageImage = { data: Uint8Array; width: number; height: number };
+
 export async function buildDocx(input: {
   filename: string;
   pages: ExtractedPage[];
   blocksByPage: Block[][];
   title?: string;
-}): Promise<{ buffer: Buffer; paragraphs: number; tables: number }> {
+  pageImages?: Array<PageImage | undefined>;
+}): Promise<{ buffer: Blob; paragraphs: number; tables: number }> {
   const first = input.pages[0];
   const width = Math.round((first?.width ?? 595) * TWIPS);
   const height = Math.round((first?.height ?? 842) * TWIPS);
@@ -79,6 +83,27 @@ export async function buildDocx(input: {
   input.blocksByPage.forEach((blocks, pageIndex) => {
     if (pageIndex > 0) {
       children.push(new Paragraph({ children: [new PageBreak()] }));
+      paragraphs += 1;
+    }
+    const image = input.pageImages?.[pageIndex];
+    if (image) {
+      const scale = 96 / 72;
+      children.push(
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          spacing: { after: 160 },
+          children: [
+            new ImageRun({
+              type: "png",
+              data: image.data,
+              transformation: {
+                width: Math.round(image.width * scale),
+                height: Math.round(image.height * scale),
+              },
+            }),
+          ],
+        }),
+      );
       paragraphs += 1;
     }
     for (const block of blocks) {
@@ -206,6 +231,7 @@ export async function buildDocx(input: {
     ],
   });
 
-  const buffer = await Packer.toBuffer(document);
-  return { buffer: Buffer.from(buffer), paragraphs, tables };
+  // Blob works in the browser and in Node, so the static build has a single code path.
+  const buffer = await Packer.toBlob(document);
+  return { buffer, paragraphs, tables };
 }

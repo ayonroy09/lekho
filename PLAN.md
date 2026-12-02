@@ -16,13 +16,14 @@ after a reload.
 
 ## Scope
 
-In scope now (Phase 1): PDF upload, Unicode + Bijoy text extraction, layout-aware DOCX
-output (headings, paragraphs, alignment, simple tables, page breaks), per-page quality
-report, side-by-side comparison, job history, download, SQLite persistence.
+In scope now: PDF upload, Unicode + Bijoy text extraction, layout-aware DOCX output
+(headings, paragraphs, alignment, simple tables, page breaks), per-page quality report,
+side-by-side comparison, local history, download — all inside the browser on a static
+site, plus in-browser OCR, optional original page images in the Word file, and rule-based
+text checks, speech and translation on a separate tools page.
 
-Out of scope now: OCR of scanned pages, image/shape embedding, DOCX input, spell and
-grammar checking, translation, speech, user accounts. These are planned in later phases;
-no UI links point at them until they exist.
+Out of scope now: DOCX input, editable shapes and hand-drawn image objects, dictionary-based
+spell checking, batch queues, EPUB/Markdown export, shareable links, user accounts.
 
 ## Design brief
 
@@ -36,33 +37,40 @@ no UI links point at them until they exist.
 
 ## Architecture
 
-- **Next.js 16 (App Router) + TypeScript** — one runtime for UI, API and the converter; easy to run and deploy.
-- **Node built-in SQLite (`node:sqlite`)** — zero-config durable store, no native build; data in `.data/lekho.db`, uploads beside it. Server-only.
-- **pdfjs-dist** — extracts words with coordinates and font info from the PDF text layer, server-side.
-- **`docx`** — builds a real OOXML Word file; complex-script font (`w:cs`) and `bn-BD` patched in.
-- **Bijoy decoder ported from `ansibangla` (MIT, Ragib Ahsan)** — longest-match glyph map plus pre-kar, reph and fola reordering; credit kept in the source and CREDITS.
+- **Next.js 16 (App Router) static export + TypeScript** — `output: "export"`, so the whole app is
+  files on GitHub Pages: no API routes, no server runtime, nothing installed by the visitor.
+- **IndexedDB (`src/lib/store.ts`)** — the document history lives in the visitor's own browser:
+  the PDF blob, the generated `.docx` and the report. No accounts, no uploads, no tracking.
+- **pdfjs-dist** — extracts words with coordinates and font info, and renders page images, in the browser.
+- **`docx`** — builds a real OOXML Word file as a Blob; complex-script font (`w:cs`) and `bn-BD`,
+  with optional `ImageRun` of each original page.
+- **Bijoy decoder ported from `ansibangla` (MIT, Ragib Ahsan)** — longest-match glyph map plus pre-kar, reph and fola reordering; credit kept in the source and CREDITS. Verified against the Python original on 3,706 generated inputs (0 mismatches).
+- **Tesseract.js (Apache-2.0)** — Bengali + English OCR of pages with no text layer, loaded on demand.
 - **Tailwind v4 + CSS variables** — one token set; no off-palette values.
-- **Vitest + a committed PDF fixture + Node fetch script** — unit and API end-to-end checks.
-- **GitHub public repository**, MIT license.
+- **Vitest + committed PDF fixture + static-export check** — unit tests and a real serve of `out/`.
+- **GitHub Pages workflow** — `.github/workflows/pages.yml` builds with `NEXT_PUBLIC_BASE_PATH` for the repo subpath.
 
-Data model:
-- `documents` — id, filename, stored path, bytes, page count, text source (`unicode|bijoy|empty`),
-  status (`uploaded|converting|ready|failed`), stats JSON, report JSON, error, timestamps, docx path.
-- `pages` — document id, page number, extracted text, source, word/line counts, quality code.
+Data model (client):
+- `jobs` store — id, filename, bytes, page count, text source (`unicode|bijoy|empty`), status
+  (`uploaded|converting|ready|failed`), stats, report, error, timestamps, `pdf` Blob, `docx` Blob,
+  per-page text.
 
-API:
-- `POST /api/documents` (multipart PDF, ≤20 MB) → creates row + stores file.
-- `GET /api/documents` → recent jobs with stats.
-- `GET /api/documents/:id` → job with pages and report.
-- `POST /api/documents/:id/convert` → runs pipeline, stores `.docx`, returns updated job.
-- `GET /api/documents/:id/file` → the stored PDF (inline, for the proof sheet).
-- `GET /api/documents/:id/download` → the `.docx` (attachment).
-- `GET /api/health` → database and storage readiness.
+Text repair rules that keep ordinary prose intact:
+- Bijoy is only assumed when ANSI punctuation is present, or the line is pure ASCII Latin that does
+  not read as English and carries no accented letters (which would make it a European language).
+- Glyph-by-glyph runs are re-joined without spaces (widened gap threshold) because Bijoy writes one
+  glyph per item; Unicode text keeps 0.22 em word gaps.
+- Words in capitals/acronyms are stashed before remapping so `PDF`, `BD`, `COVID` survive.
 
-Auth: none in Phase 1 — this is a single-user, local-first tool; uploads never leave the
-machine. Multi-user auth belongs with Phase 4 hosting, not the converter.
+Moved to the browser (the earlier SQLite + API-route version is gone):
+- Upload, convert, preview and download run in the page; there is no server to host or secure.
+- The job store is IndexedDB (`jobs`), keeping the PDF blob, the generated `.docx` and the report.
+- `npm run build` writes `out/`; GitHub Pages serves those files under `/lekho/`.
 
-Secrets: none required for Phase 1. Later translation uses an env-gated provider key.
+Auth: none — the app is a single-user, local-first tool; documents never leave the device.
+Multi-user auth is not planned for the converter.
+
+Secrets: none. Translation calls MyMemory directly from the browser, with only the selected text.
 
 ## Risks and assumptions
 
@@ -79,12 +87,12 @@ database with no hardcoded content.
 - [x] SQLite schema (created on first open) and repository layer for documents/pages
 - [x] PDF text extraction with Unicode normalization and Bijoy/ANSI repair
 - [x] Layout-aware DOCX writer (headings, paragraphs, alignment, tables, page breaks)
-- [x] Upload, list, detail, convert, PDF-preview and download API routes with validation
+- [x] In-browser upload, convert, page preview and download (static export, no server)
 - [x] Studio UI: upload, pipeline stages, quality stamps, side-by-side proof sheet, download
-- [x] Library page listing stored jobs from the database
-- [x] Unit tests, API end-to-end check, build and browser checks at 390/1280
+- [x] Library page listing stored jobs from IndexedDB
+- [x] Unit tests, static-export end-to-end check, build and browser checks at 390/1280
 - [x] README, credits, MIT license
-- [ ] Public GitHub repository with the first push (needs the owner's account)
+- [x] Public GitHub repository with the first push
 
 Acceptance: upload the bundled Bengali fixture, convert it, see page 1's extracted text and
 quality beside the rendered original, download a `.docx` that contains the Bengali text,

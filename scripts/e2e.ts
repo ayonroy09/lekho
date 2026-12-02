@@ -1,134 +1,93 @@
+import { createServer } from "node:http";
+import { readFile, stat } from "node:fs/promises";
+import { extname, join, normalize } from "node:path";
+
 /**
- * End-to-end check against the real HTTP API and a throwaway SQLite store.
- * Run after `npm run build`: npm run test:e2e
+ * Ships-with-the-repo check for the static export. It serves out/ the way GitHub Pages does and
+ * proves the pages, the pdf.js worker and the client chunks all load without a server runtime.
+ * Run `npm run build` first (npm run test:e2e does it for you).
  */
-import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import JSZip from "jszip";
 
-const PORT = 3217;
-const BASE = `http://127.0.0.1:${PORT}`;
-const dataDir = mkdtempSync(join(tmpdir(), "lekho-e2e-"));
-const fixture = readFileSync("tests/fixtures/bangla-sample.pdf");
+const ROOT = join(process.cwd(), "out");
+const TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".json": "application/json",
+  ".woff2": "font/woff2",
+  ".txt": "text/plain; charset=utf-8",
+};
 
-if (!existsSync(".next/BUILD_ID")) {
-  console.error("Run `npm run build` before the end-to-end check.");
-  process.exit(1);
-}
-
-const server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-p", String(PORT)], {
-  env: { ...process.env, LEKHO_DATA_DIR: dataDir },
-  stdio: ["ignore", "pipe", "pipe"],
+const server = createServer(async (request, response) => {
+  const url = new URL(request.url ?? "/", "http://127.0.0.1");
+  let path = normalize(join(ROOT, decodeURIComponent(url.pathname)));
+  if (!path.startsWith(ROOT)) {
+    response.writeHead(403).end();
+    return;
+  }
+  try {
+    if ((await stat(path)).isDirectory()) path = join(path, "index.html");
+  } catch {
+    response.writeHead(404, { "content-type": TYPES[".html"] });
+    response.end(await readFile(join(ROOT, "404.html"), "utf8").catch(() => "not found"));
+    return;
+  }
+  try {
+    const body = await readFile(path);
+    response.writeHead(200, { "content-type": TYPES[extname(path)] ?? "application/octet-stream" });
+    response.end(body);
+  } catch {
+    response.writeHead(404, { "content-type": "text/plain" }).end("not found");
+  }
 });
 
-let serverOutput = "";
-server.stdout.on("data", (chunk) => (serverOutput += chunk.toString()));
-server.stderr.on("data", (chunk) => (serverOutput += chunk.toString()));
-
-function stop() {
-  try {
-    server.kill("SIGTERM");
-  } catch {
-    // already stopped
+let failures = 0;
+function check(name: string, ok: boolean, detail = "") {
+  if (ok) {
+    console.log(`  ok   ${name}`);
+  } else {
+    failures += 1;
+    console.log(`  FAIL ${name}${detail ? ` — ${detail}` : ""}`);
   }
-  rmSync(dataDir, { recursive: true, force: true });
 }
 
-async function waitForServer() {
-  const deadline = Date.now() + 30_000;
-  while (Date.now() < deadline) {
-    try {
-      const response = await fetch(`${BASE}/api/health`);
-      if (response.ok) return;
-    } catch {
-      // not up yet
-    }
-    await new Promise((resolve) => setTimeout(resolve, 400));
-  }
-  throw new Error(`Server did not start on ${PORT}\n${serverOutput}`);
-}
-
-function check(condition: unknown, message: string): asserts condition {
-  if (!condition) throw new Error(`Check failed: ${message}`);
-  console.log(`  ok  ${message}`);
-}
+await new Promise<void>((resolve) => server.listen(3210, "127.0.0.1", resolve));
+const base = "http://127.0.0.1:3210";
 
 try {
-  await waitForServer();
-  console.log(`Server ready on ${BASE} (data: ${dataDir})`);
+  const home = await fetch(`${base}/`);
+  const homeHtml = await home.text();
+  check("home page is served", home.status === 200, `status ${home.status}`);
+  check("home page carries the studio heading", homeHtml.includes("PDF-এর বাংলা"));
+  check("home page ships the upload control", /type="file"/.test(homeHtml));
 
-  const form = new FormData();
-  form.append("file", new Blob([new Uint8Array(fixture)], { type: "application/pdf" }), "bangla-sample.pdf");
+  for (const route of ["/studio/", "/library/", "/tools/", "/credits/"]) {
+    const response = await fetch(`${base}${route}`);
+    check(`${route} is served`, response.status === 200, `status ${response.status}`);
+  }
 
-  const uploadResponse = await fetch(`${BASE}/api/documents`, { method: "POST", body: form });
-  check(uploadResponse.status === 201, "POST /api/documents creates a document");
-  const uploaded = (await uploadResponse.json()) as { document: { id: string; status: string } };
-  check(uploaded.document.status === "uploaded", "new document starts as uploaded");
+  const worker = await fetch(`${base}/pdf.worker.min.mjs`);
+  const workerBody = await worker.text();
+  check("pdf.js worker is published", worker.status === 200 && workerBody.length > 100_000, `${workerBody.length} bytes`);
 
-  const convertResponse = await fetch(`${BASE}/api/documents/${uploaded.document.id}/convert`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ source: "auto" }),
-  });
-  const converted = (await convertResponse.json()) as {
-    document: {
-      status: string;
-      source: string;
-      stats: { pages: number; words: number; tables: number };
-      report: { pages: Array<{ page: number; blocks?: Array<{ kind: string }> }> };
-    };
-    error?: string;
-  };
-  check(convertResponse.ok, `conversion succeeds${converted.error ? ` (${converted.error})` : ""}`);
-  check(converted.document.status === "ready", "document is ready after conversion");
-  check(converted.document.stats.pages === 2, "both pages are counted");
-  check(converted.document.stats.words >= 30, "Bengali words are counted");
-  check(converted.document.stats.tables === 1, "the table is detected");
-  check(
-    converted.document.report.pages[0]?.blocks?.some((block) => block.kind === "table") ?? false,
-    "the stored report carries the structural blocks",
-  );
+  const scripts = [...homeHtml.matchAll(/src="([^"]+\.js)"/g)].map((match) => match[1]);
+  check("home page references client chunks", scripts.length > 0);
+  for (const script of scripts.slice(0, 4)) {
+    const response = await fetch(`${base}${script}`);
+    check(`chunk ${script.split("/").pop()} loads`, response.status === 200, `status ${response.status}`);
+  }
 
-  const downloadResponse = await fetch(`${BASE}/api/documents/${uploaded.document.id}/download`);
-  check(downloadResponse.ok, "GET /download returns the Word file");
-  check(
-    downloadResponse.headers.get("content-type")?.includes("wordprocessingml") ?? false,
-    "download has the DOCX content type",
-  );
-  const docx = Buffer.from(await downloadResponse.arrayBuffer());
-  const zip = await JSZip.loadAsync(docx);
-  const xml = await zip.file("word/document.xml")?.async("string");
-  check(Boolean(xml), "the DOCX is a real Open XML package");
-  check(xml?.includes("সমাচার দিবস") ?? false, "Bengali heading survives in document.xml");
-  check(/<w:tbl>/.test(xml ?? ""), "the table is a real Word table");
-  check(/w:cs="Nirmala UI"/.test(xml ?? ""), "complex-script font is set for Bengali");
+  const code = await Promise.all(scripts.map((script) => fetch(`${base}${script}`).then((response) => response.text())));
+  check("no leftover API calls in the client bundle", !(homeHtml + code.join("")).includes("/api/documents"));
 
-  const listResponse = await fetch(`${BASE}/api/documents`);
-  const list = (await listResponse.json()) as { documents: Array<{ id: string }> };
-  check(list.documents.some((entry) => entry.id === uploaded.document.id), "history is read back from SQLite");
-
-  const detailResponse = await fetch(`${BASE}/api/documents/${uploaded.document.id}`);
-  const detail = (await detailResponse.json()) as { pages: Array<{ text: string }> };
-  check(detail.pages[0]?.text.includes("রফিকুল ইসলাম") ?? false, "page text is served from the database");
-
-  const badResponse = await fetch(`${BASE}/api/documents`, {
-    method: "POST",
-    body: (() => {
-      const bad = new FormData();
-      bad.append("file", new Blob([new TextEncoder().encode("not a pdf")], { type: "application/pdf" }), "x.pdf");
-      return bad;
-    })(),
-  });
-  check(badResponse.status === 415, "non-PDF uploads are rejected");
-
-  console.log("\nAPI end-to-end check passed.");
-  process.exitCode = 0;
-} catch (error) {
-  console.error(`\nAPI end-to-end check failed: ${(error as Error).message}`);
-  console.error(serverOutput.slice(-1500));
-  process.exitCode = 1;
+  const missing = await fetch(`${base}/nope/`);
+  check("unknown route returns 404", missing.status === 404, `status ${missing.status}`);
 } finally {
-  stop();
+  server.close();
 }
+
+console.log(failures === 0 ? "\nStatic export checks passed." : `\n${failures} static export check(s) failed.`);
+process.exit(failures === 0 ? 0 : 1);

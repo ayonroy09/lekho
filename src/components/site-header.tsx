@@ -13,6 +13,7 @@ export function SiteHeader() {
         <nav className="site-nav" aria-label="মূল নেভিগেশন">
           <Link href="/">স্টুডিও</Link>
           <Link href="/library">লাইব্রেরি</Link>
+          <Link href="/tools/">লেখার টুল</Link>
           <Link href="/credits">ক্রেডিট</Link>
         </nav>
         <a

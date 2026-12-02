@@ -6,3 +6,6 @@ tsconfig.tsbuildinfo
 .mlai
 *.log
 .DS_Store
+
+# static export output
+out

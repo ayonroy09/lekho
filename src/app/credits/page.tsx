@@ -56,8 +56,18 @@ export default function CreditsPage() {
             <b>docx</b> — Dolan Miu (MIT)। OOXML Word ফাইল তৈরি।
           </li>
           <li>
-            <b>Next.js</b> ও <b>React</b> (MIT), <b>Tailwind CSS</b> (MIT), <b>Lucide</b> (ISC),{" "}
-            <b>Node.js built-in SQLite</b> (MIT), <b>Zod</b> (MIT)।
+            <b>Next.js</b> ও <b>React</b> (MIT), <b>Lucide</b> (ISC), <b>JSZip</b> (MIT)।
+          </li>
+          <li>
+            <b>Tesseract.js</b> (Apache-2.0) ও <b>tessdata</b> বাংলা/ইংরেজি মডেল — স্ক্যান করা পাতা OCR। মডেলগুলো
+            প্রথম ব্যবহারে ব্রাউজারে নামে।
+          </li>
+          <li>
+            <b>MyMemory Translation API</b> — অনুবাদ শুধু চাপলে ব্যবহৃত হয়, শুধু লেখাটুকু পাঠায়।{" "}
+            <a href="https://mymemory.translated.net/" target="_blank" rel="noreferrer">mymemory.translated.net</a>
+          </li>
+          <li>
+            <b>Web Speech API</b> — ব্রাউজারের নিজের ভয়েস (পড়ে শোনানো ও ভয়েস ইনপুট)। সার্ভারে কিছু যায় না।
           </li>
           <li>
             <b>Tiro Bangla</b> ও <b>Hind Siliguri</b> — Google Fonts, SIL Open Font License। পরীক্ষার ফন্ট হিসেবে{" "}

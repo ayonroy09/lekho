@@ -1,6 +1,7 @@
 import type { PageQuality, TextSource } from "@/lib/types";
 import { analyzeText, normalizeUnicodeText } from "./text";
 import { convertBijoy } from "./bijoy";
+import { loadPdfjs } from "./pdfjs";
 
 export type Align = "left" | "center" | "right" | "justify";
 
@@ -70,22 +71,40 @@ export function countWords(text: string): number {
   return text.trim().length === 0 ? 0 : text.trim().split(BENGALI_WORD).length;
 }
 
-function joinSpans(spans: TextSpan[]): string {
+/** Legacy Bijoy runs arrive one glyph per item, so a plausible advance is needed when widths are missing. */
+function advance(span: TextSpan): number {
+  const glyphs = Math.max(1, span.text.length);
+  const floor = glyphs * span.size * 0.4;
+  return Number.isFinite(span.width) && span.width > floor ? span.width : floor;
+}
+
+/**
+ * Bijoy/SutonnyMJ PDFs are written glyph by glyph, so the gap between two items inside a word is
+ * ordinary kerning. Joining them with a space (the default for Unicode text) is what turned whole
+ * Bangla words into single letters.
+ */
+export function joinSpans(spans: TextSpan[], legacy = false): string {
   const sorted = [...spans].sort((a, b) => a.x - b.x);
+  const wordGap = legacy ? 0.62 : 0.22;
   let text = "";
   let end: number | null = null;
+  let previousSize = 0;
   for (const span of sorted) {
     if (!span.text) continue;
-    if (end !== null && span.x - end > span.size * 0.22 && !/\s$/.test(text) && !/^\s/.test(span.text)) {
-      text += " ";
+    if (end !== null && !/\s$/.test(text) && !/^\s/.test(span.text)) {
+      const size = Math.min(span.size, previousSize || span.size) || span.size;
+      if (span.x - end > size * wordGap) text += " ";
     }
     text += span.text;
-    end = span.x + span.width;
+    end = span.x + advance(span);
+    previousSize = span.size;
   }
   return text.replace(/\s+/g, " ").trim();
 }
 
-function splitCells(spans: TextSpan[], size: number): Cell[] {
+const looksLegacy = (text: string) => /[¡¢£¤¥¦§¨©ª«¬®¯°±²³´µ¶¸¹º»¼½¾¿]/.test(text);
+
+function splitCells(spans: TextSpan[], size: number, legacy = false): Cell[] {
   const sorted = [...spans].sort((a, b) => a.x - b.x);
   const groups: TextSpan[][] = [];
   let current: TextSpan[] = [];
@@ -97,19 +116,19 @@ function splitCells(spans: TextSpan[], size: number): Cell[] {
       current = [];
     }
     current.push(span);
-    lastEnd = span.x + span.width;
+    lastEnd = span.x + advance(span);
   }
   if (current.length) groups.push(current);
   return groups
     .map((group) => {
       const x0 = Math.min(...group.map((span) => span.x));
-      const x1 = Math.max(...group.map((span) => span.x + span.width));
-      return { text: joinSpans(group), x0, x1 };
+      const x1 = Math.max(...group.map((span) => span.x + advance(span)));
+      return { text: joinSpans(group, legacy), x0, x1 };
     })
     .filter((cell) => cell.text.length > 0);
 }
 
-function buildLines(items: PdfItem[], styles: PdfTextContent["styles"]): TextLine[] {
+export function toSpans(items: PdfItem[], styles: PdfTextContent["styles"]): TextSpan[] {
   const spans: TextSpan[] = [];
   for (const item of items) {
     if (!item.str || !item.str.trim()) continue;
@@ -126,7 +145,20 @@ function buildLines(items: PdfItem[], styles: PdfTextContent["styles"]): TextLin
       bold: /bold|black|heavy|semibold/i.test(family),
     });
   }
-  spans.sort((left, right) => right.y - left.y || left.x - right.x);
+  return spans;
+}
+
+/** A legacy page must be recognised before any word gaps are invented, or every glyph converts alone. */
+export function pageIsLegacy(spans: TextSpan[], sourceMode: "auto" | "unicode" | "bijoy"): boolean {
+  if (sourceMode === "bijoy") return true;
+  if (sourceMode === "unicode") return false;
+  const probe = [...spans].sort((left, right) => right.y - left.y || left.x - right.x).map((span) => span.text).join("");
+  if (looksLegacy(probe)) return true;
+  return analyzeText(probe).source === "bijoy";
+}
+
+export function groupRows(input: TextSpan[], legacy: boolean): TextLine[] {
+  const spans = [...input].sort((left, right) => right.y - left.y || left.x - right.x);
 
   const rows: TextSpan[][] = [];
   let current: TextSpan[] = [];
@@ -150,11 +182,11 @@ function buildLines(items: PdfItem[], styles: PdfTextContent["styles"]): TextLin
     row.sort((left, right) => left.x - right.x);
     const size = row.reduce((sum, span) => sum + span.size, 0) / row.length;
     const x0 = Math.min(...row.map((span) => span.x));
-    const x1 = Math.max(...row.map((span) => span.x + span.width));
+    const x1 = Math.max(...row.map((span) => span.x + advance(span)));
     return {
       spans: row,
-      cells: splitCells(row, size),
-      text: joinSpans(row),
+      cells: splitCells(row, size, legacy),
+      text: joinSpans(row, legacy),
       x0,
       x1,
       y: row[0].y,
@@ -169,7 +201,7 @@ export async function extractPdf(
   bytes: Uint8Array,
   sourceMode: "auto" | "unicode" | "bijoy" = "auto",
 ): Promise<ExtractedDocument> {
-  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const pdfjs = await loadPdfjs();
   const task = pdfjs.getDocument({
     data: new Uint8Array(bytes),
     useSystemFonts: true,
@@ -187,10 +219,12 @@ export async function extractPdf(
     const width = view[2] - view[0] || pageWidth;
     const height = view[3] - view[1] || pageHeight;
     const content = (await page.getTextContent()) as unknown as PdfTextContent;
-    const lines = buildLines(content.items, content.styles);
+    const spans = toSpans(content.items, content.styles);
+    const legacy = pageIsLegacy(spans, sourceMode);
+    const lines = groupRows(spans, legacy);
     const rawText = lines.map((line) => line.text).join("\n");
     const analyzed = analyzeText(rawText);
-    const repair = sourceMode === "bijoy" || (sourceMode === "auto" && analyzed.source === "bijoy");
+    const repair = legacy;
     const convert = (text: string) => (repair ? convertBijoy(text) : text);
 
     const cleaned = lines

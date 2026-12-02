@@ -6,7 +6,7 @@ import { SourceLabel, StatusPill } from "./status-pill";
 
 export function DocumentRow({ document }: { document: DocumentView }) {
   return (
-    <Link href={`/d/${document.id}`} className="doc-row">
+    <Link href={`/studio/?id=${document.id}`} className="doc-row">
       <div>
         <span className="doc-row__name">{document.filename}</span>
         <span className="doc-row__meta">

@@ -2,7 +2,7 @@ import { ArrowRight } from "lucide-react";
 import type { DocumentView } from "@/lib/types";
 import { PdfPageCanvas } from "./pdf-page-canvas";
 
-export function BeforeConvert({ document }: { document: DocumentView }) {
+export function BeforeConvert({ document, fileUrl }: { document: DocumentView; fileUrl: string }) {
   return (
     <section className="proof" aria-label="রূপান্তরের আগে মূল PDF">
       <div className="proof__bar">
@@ -12,7 +12,7 @@ export function BeforeConvert({ document }: { document: DocumentView }) {
         </span>
       </div>
       <div className="pane__body">
-        <PdfPageCanvas documentId={document.id} pageNumber={1} />
+        <PdfPageCanvas documentId={document.id} fileUrl={fileUrl} pageNumber={1} />
       </div>
       <div className="proof__foot">
         <span className="muted">

@@ -10,10 +10,14 @@ import { StructurePreview } from "./structure-preview";
 export function ProofSheet({
   document,
   pages,
+  fileUrl,
+  onDownload,
   initialPage = 0,
 }: {
   document: DocumentView;
   pages: PageView[];
+  fileUrl: string;
+  onDownload: () => void;
   initialPage?: number;
 }) {
   const [index, setIndex] = useState(Math.min(initialPage, Math.max(0, pages.length - 1)));
@@ -70,10 +74,10 @@ export function ProofSheet({
           {copied ? <Check size={15} /> : <Copy size={15} />}
           {copied ? "কপি হয়েছে" : "লেখা কপি"}
         </button>
-        <a className="btn btn--ink btn--small" href={`/api/documents/${document.id}/download`}>
+        <button type="button" className="btn btn--ink btn--small" onClick={onDownload}>
           <FileDown size={15} aria-hidden="true" />
           .docx
-        </a>
+        </button>
       </div>
 
       <div className="proof__panes">
@@ -83,7 +87,7 @@ export function ProofSheet({
             <span>পৃষ্ঠা {page.pageNumber}</span>
           </div>
           <div className="pane__body">
-            <PdfPageCanvas documentId={document.id} pageNumber={page.pageNumber} />
+            <PdfPageCanvas documentId={document.id} fileUrl={fileUrl} pageNumber={page.pageNumber} />
           </div>
         </div>
 
@@ -102,7 +106,7 @@ export function ProofSheet({
                   <span>লেখার স্তর নেই</span>
                 </div>
                 <p style={{ color: "#7d7466" }}>
-                  এই পাতায় কোনো লেখা পাওয়া যায়নি। স্ক্যান করা পাতা OCR দিয়ে পড়া হবে পরবর্তী ধাপে।
+                  এই পাতায় কোনো লেখা পাওয়া যায়নি। স্ক্যান করা পাতা হলে “OCR” চালু করে আবার রূপান্তর করুন।
                 </p>
               </div>
             ) : (
