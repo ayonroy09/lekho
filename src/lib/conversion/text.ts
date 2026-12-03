@@ -22,6 +22,20 @@ export function countMatches(text: string, pattern: RegExp): number {
 /** Words the publisher typed in Latin inside a Bijoy run would be read as Bijoy; keep obvious English tokens. */
 const LATIN_WORD = /\b[A-Za-z]{4,}\b/g;
 
+/**
+ * Dotted fill-in leaders ("........" or "-------") and the marks a printed rule leaves behind are not
+ * words. This is the cleanup that keeps them out of the Word file, and it is safe for PDF text too:
+ * a run of three or more separators never appears inside a sentence.
+ */
+export function stripLeaders(raw: string): string {
+  return raw
+    .replace(/(?:\s*[-–—_+=~*•·.]{3,}\s*)+/g, " ")
+    .replace(/[©®]/g, "•")
+    .replace(/\s+([।,;:])/g, "$1")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+}
+
 export function normalizeUnicodeText(raw: string): string {
   return raw
     .replace(/\u00A0/g, " ")
@@ -30,7 +44,10 @@ export function normalizeUnicodeText(raw: string): string {
     .replace(/ +([।,;:!?])/g, "$1")
     .replace(/([।]) +/g, "$1 ")
     .normalize("NFC")
-    .trim();
+    .trim()
+    .split("\n")
+    .map(stripLeaders)
+    .join("\n");
 }
 
 /**

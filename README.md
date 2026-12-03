@@ -98,11 +98,25 @@ NEXT_PUBLIC_BASE_PATH=/lekho npm run build
 ### পরীক্ষা
 
 ```bash
-npm test             # ইউনিট: ANSI ম্যাপ, এক্সট্রাকশন, বানান-নিয়ম, প্রুফিং, রপ্তানি, ভয়েস, ব্যাচ
+npm test             # ইউনিট: ANSI ম্যাপ, এক্সট্রাকশন, টেবিল-রুল, বানান-নিয়ম, প্রুফিং, রপ্তানি, ভয়েস, ব্যাচ
 npm run test:e2e     # বিল্ড + exports করা সাইট আসলেই সার্ভ হয় কিনা
 npm run lint
 npm run typecheck
 ```
+
+### রূপান্তর কতটা মিলল, তা মাপা (fidelity)
+
+স্ক্যান করা পাতা ঠিকঠাক এসেছে কি না, শুধু ইউনিট টেস্টে বোঝা যায় না। এই স্ক্রিপ্ট আসল PDF-টা
+রেন্ডার করে, অ্যাপেরই পাইপলাইন দিয়ে রূপান্তর করে, এবং **মূল পাতা ও তৈরি Word ফাইল** পাশাপাশি
+রাখে — টেবিলের ঘরগুলো আসল Word টেবিল হিসেবে এসেছে কি না সেটিও দেখায়।
+
+```bash
+npx tsx scripts/fidelity.ts path/to/scan.pdf --out .fidelity
+# লেখা মিলিয়ে নম্বর পেতে চাইলে: --reference expected.txt
+# ফলাফল: .fidelity/side-by-side.html, converted.docx, report.json
+```
+
+দরকার: `python3` + `pymupdf` (পাতা রাস্টার করতে), আর `public/tessdata` (npm install-এ কপি হয়)।
 
 ### অডিও ও মডেল-অনুবাদ চালু করা (ঐচ্ছিক)
 

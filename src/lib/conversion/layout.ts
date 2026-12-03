@@ -1,4 +1,6 @@
 import type { Align, ExtractedPage, TextLine } from "./extract";
+import type { DetectedTable, GridCell } from "./rules";
+import { repairTableEmails } from "./rules";
 
 export type HeadingBlock = { kind: "heading"; text: string; level: 1 | 2; align: Align; size: number; y: number };
 export type ParagraphBlock = {
@@ -18,6 +20,9 @@ export type TableBlock = {
   header: boolean;
   size: number;
   y: number;
+  /** Cells as the paper drew them; a cell with rowSpan 2 is merged, not an empty neighbour. */
+  spans?: GridCell[];
+  cols?: number;
 };
 export type Block = HeadingBlock | ParagraphBlock | TableBlock;
 
@@ -51,13 +56,35 @@ function compatibleRow(first: TextLine, next: TextLine): boolean {
   return first.cells.every((cell, index) => Math.abs(cell.x0 - next.cells[index].x0) <= 20);
 }
 
+/** Turns a table found by its printed rules into a block, keeping merged cells merged. */
+export function drawnTableBlock(table: DetectedTable, size: number): TableBlock {
+  const rows = Array.from({ length: table.rows }, () => Array.from({ length: table.cols }, () => ""));
+  for (const cell of table.cells) {
+    if (cell.row < rows.length && cell.col < table.cols) rows[cell.row][cell.col] = cell.text;
+  }
+  const repaired = repairTableEmails(rows);
+  const headerRow = repaired[0] ?? [];
+  const average = headerRow.length ? headerRow.join("").length / headerRow.length : 0;
+  return {
+    kind: "table",
+    rows: repaired,
+    widths: table.widths,
+    header: rows.length >= 3 && average <= 30,
+    size,
+    y: size,
+    spans: table.cells,
+    cols: table.cols,
+  };
+}
+
 export function buildBlocks(page: ExtractedPage): { blocks: Block[]; tables: number } {
   const lines = page.lines;
   const body = bodySize(lines);
   const blocks: Block[] = [];
   const tables = new Map<number, { end: number; block: TableBlock }>();
+  const drawn = (page.tables ?? []).filter((table) => table.cells.some((cell) => cell.text));
 
-  for (let index = 0; index < lines.length; index += 1) {
+  for (let index = 0; index < lines.length && drawn.length === 0; index += 1) {
     if (!isRowCandidate(lines[index])) continue;
     const run = [index];
     let cursor = index + 1;
@@ -101,7 +128,27 @@ export function buildBlocks(page: ExtractedPage): { blocks: Block[]; tables: num
     paragraph = null;
   };
 
+  // A drawn table is placed by the page position it occupied, and its own lines are not re-read
+  // as paragraphs: that is what kept the cells turning into loose columns of text.
+  const bands = drawn
+    .map((table) => ({
+      block: drawnTableBlock(table, body),
+      top: page.height - table.y0,
+      bottom: page.height - table.y1,
+    }))
+    .sort((left, right) => right.top - left.top);
+  const pending = [...bands];
+  const insideBand = (line: TextLine) => bands.some((band) => line.y > band.bottom - 2 && line.y < band.top + 2);
+
+  const pushTablesAbove = (y: number) => {
+    while (pending.length > 0 && pending[0].top >= y) {
+      flush();
+      blocks.push(pending.shift()!.block);
+    }
+  };
+
   for (let index = 0; index < lines.length; index += 1) {
+    pushTablesAbove(lines[index].y);
     const table = tables.get(index);
     if (table) {
       flush();
@@ -111,6 +158,7 @@ export function buildBlocks(page: ExtractedPage): { blocks: Block[]; tables: num
     }
 
     const line = lines[index];
+    if (insideBand(line)) continue;
     if (line.text.trim().length === 0) continue;
 
     const ratio = line.size / body;
@@ -169,6 +217,7 @@ export function buildBlocks(page: ExtractedPage): { blocks: Block[]; tables: num
     }
   }
   flush();
+  pushTablesAbove(-Infinity);
 
-  return { blocks, tables: tables.size };
+  return { blocks, tables: tables.size + drawn.length };
 }

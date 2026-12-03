@@ -166,6 +166,14 @@ export async function buildDocx(input: {
         const columns = Math.max(...block.rows.map((row) => row.length));
         const widths = block.widths.map((cellWidth) => Math.max(240, Math.round(cellWidth * TWIPS)));
         const rowCount = block.rows.length;
+        // A cell the form drew across two rows keeps its height in Word instead of leaving a blank twin.
+        const spanAt = new Map<string, { rowSpan: number; covered: boolean }>();
+        for (const cell of block.spans ?? []) {
+          spanAt.set(`${cell.row}:${cell.col}`, { rowSpan: cell.rowSpan, covered: false });
+          for (let extra = 1; extra < cell.rowSpan; extra += 1) {
+            spanAt.set(`${cell.row + extra}:${cell.col}`, { rowSpan: 1, covered: true });
+          }
+        }
         children.push(
           new Table({
             width: { size: widths.reduce((sum, cellWidth) => sum + cellWidth, 0), type: WidthType.DXA },
@@ -176,7 +184,10 @@ export async function buildDocx(input: {
                   tableHeader: block.header && rowIndex === 0,
                   children: Array.from({ length: columns }, (_, columnIndex) => {
                     const text = row[columnIndex] ?? "";
+                    const span = spanAt.get(`${rowIndex}:${columnIndex}`);
+                    if (span?.covered) return null;
                     return new TableCell({
+                      rowSpan: span && span.rowSpan > 1 ? span.rowSpan : undefined,
                       width: { size: widths[columnIndex] ?? 1200, type: WidthType.DXA },
                       borders: {
                         top: tableBorder,
@@ -193,7 +204,7 @@ export async function buildDocx(input: {
                         }),
                       ],
                     });
-                  }),
+                  }).filter((cell): cell is TableCell => cell !== null),
                 }),
             ),
           }),

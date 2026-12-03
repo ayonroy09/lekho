@@ -64,6 +64,7 @@ function applyOcr(
   width: number,
   confidence?: number,
   attempts?: number,
+  tables: ExtractedPage["tables"] = [],
 ): ExtractedPage {
   return {
     ...page,
@@ -78,6 +79,7 @@ function applyOcr(
     right: width - 56,
     confidence,
     attempts,
+    tables: tables.length > 0 ? tables : page.tables,
   };
 }
 
@@ -118,7 +120,7 @@ export async function convertPdf(
         pages: extracted.pages.map((page) => {
           const result = byNumber.get(page.number);
           if (!result) return page;
-          return applyOcr(page, result.lines, result.text, page.width, result.confidence, result.attempts);
+          return applyOcr(page, result.lines, result.text, page.width, result.confidence, result.attempts, result.tables);
         }),
       };
       if (scanned.some((page) => page.quality === "garbled")) {

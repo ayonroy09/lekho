@@ -114,6 +114,19 @@ Goal: scanned PDFs and images become editable too.
 
 Acceptance: a scan of a Bangla page converts with readable text and the report shows OCR confidence.
 
+### Phase 2b: The boxes on the paper
+
+Goal: a ruled table comes out as a Word table, cell for cell, not as loose columns of text.
+
+- [x] Detect the printed rules in the rendered page and build the grid from them (Otsu threshold, run-length scan, skewed-rule stitching)
+- [x] Place each recognised word in the cell that contains it; a cell whose dividing rule is missing stays merged (`rowSpan`)
+- [x] Re-read each table from its own crop as sparse text, because the whole page is the wrong view of a cell
+- [x] Prefer the OCR pass that read more of the page, not just the most confident one
+- [x] `scripts/fidelity.ts` shows the converted `.docx` beside the rendered page, so "does it match" is answerable
+
+Acceptance: `npx tsx scripts/fidelity.ts scan.pdf` prints the tables it found with their row and
+column counts, and the side-by-side page shows the same grid as the paper.
+
 ## Phase 3: Proofing and meaning
 
 Goal: the converted text can be corrected and understood without leaving the studio.

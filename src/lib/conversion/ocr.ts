@@ -1,6 +1,8 @@
 import type { TextLine, TextSpan } from "./extract";
 import { openPdf } from "./pdfjs";
-import { normalizeUnicodeText } from "./text";
+import { detectTables, toDetectedTable, type DetectedTable, type GrayImage, type GridWord, type TableGrid } from "./rules";
+import { normalizeUnicodeText, stripLeaders } from "./text";
+import type { PSM } from "tesseract.js";
 
 export type Progress = (message: string, ratio?: number) => void;
 
@@ -10,7 +12,13 @@ export type OcrPageResult = {
   text: string;
   /** Tesseract's mean confidence for the page, 0-100. */
   confidence: number;
+  /** Confidence weighted by how much of the page the pass read. */
+  coverage?: number;
   attempts: number;
+  /** Tables the paper actually drew, with each recognised word placed in its cell. */
+  tables: DetectedTable[];
+  /** Rule detection threshold, kept for the fidelity harness. */
+  threshold?: number;
 };
 
 export type OcrOptions = {
@@ -20,7 +28,9 @@ export type OcrOptions = {
 };
 
 /** 2× A4 is about 144 dpi; measured better than 216 dpi on a real Bangla scan, so it stays. */
-const RENDER_SCALE = 2;
+export const RENDER_SCALE = 2;
+/** PSM 11: text in no particular order, which is how a table crop should be read. */
+const SPARSE_TEXT = 11 as unknown as PSM;
 const BENGALI = /[\u0980-\u09FF]/;
 /** Below this the page is treated as a miss and read again with other settings. */
 const MIN_CONFIDENCE = 62;
@@ -47,19 +57,22 @@ async function createOcrWorker(): Promise<Worker> {
 }
 
 /** Passes tried in order: normal page segmentation, then dense single-column pages. */
-const PASSES: Array<{ options: Record<string, string> }> = [
+export const PASSES: Array<{ options: Record<string, string> }> = [
   { options: { tessedit_pageseg_mode: "3", preserve_interword_spaces: "1" } },
   { options: { tessedit_pageseg_mode: "6", preserve_interword_spaces: "1" } },
   { options: { tessedit_pageseg_mode: "4" } },
 ];
 
-function pageScore(text: string, confidence: number) {
+export function pageScore(text: string, confidence: number) {
   const bengali = (text.match(/[\u0980-\u09FF]/g) ?? []).length;
   const latin = (text.match(/[A-Za-z]/g) ?? []).length;
   const letters = bengali + latin;
   const bengaliRatio = letters === 0 ? 0 : bengali / letters;
   const good = confidence >= MIN_CONFIDENCE && (bengali === 0 || bengaliRatio >= MIN_BENGALI_RATIO);
-  return { confidence, bengaliRatio, good };
+  // A pass that finds a few more characters at the same confidence has read more of the page; one
+  // confident line is not a better page than twenty. Confidence still leads, length breaks the tie.
+  const coverage = confidence * Math.sqrt(Math.max(1, bengali + latin));
+  return { confidence, bengaliRatio, good, coverage };
 }
 
 /**
@@ -84,6 +97,12 @@ export async function ocrPages(
     for (const [index, pageNumber] of pageNumbers.entries()) {
       progress(`পাতা ${pageNumber} পড়া হচ্ছে`, 0.05 + (index / pageNumbers.length) * 0.9);
       const canvas = await renderPage(pdf, pageNumber);
+      const readCrop = async (crop: HTMLCanvasElement): Promise<unknown> => {
+        await worker.setParameters({ tessedit_pageseg_mode: SPARSE_TEXT, preserve_interword_spaces: "1" });
+        const { data } = await worker.recognize(crop, {}, { blocks: true });
+        await worker.setParameters(PASSES[0].options);
+        return data;
+      };
       let best: OcrPageResult | null = null;
       let bestGood = false;
       for (let attempt = 0; attempt < maxAttempts && !bestGood; attempt += 1) {
@@ -92,8 +111,17 @@ export async function ocrPages(
         const lines = toLines(data, canvas.height);
         const text = normalizeUnicodeText(lines.map((line) => line.text).join("\n"));
         const score = pageScore(text, Math.round(data.confidence ?? 0));
-        if (!best || score.confidence > best.confidence || (score.good && !bestGood)) {
-          best = { pageNumber, lines, text, confidence: score.confidence, attempts: attempt + 1 };
+        const better = !best || (score.good && !bestGood) || (score.good === bestGood && score.coverage > (best.coverage ?? 0) * 1.03);
+        if (better) {
+          best = {
+            pageNumber,
+            lines,
+            text,
+            confidence: score.confidence,
+            coverage: score.coverage,
+            attempts: attempt + 1,
+            tables: await tablesOnCanvas(canvas, data, readCrop),
+          };
         }
         bestGood = score.good;
       }
@@ -130,6 +158,12 @@ export async function ocrPageImage(bytes: Uint8Array, pageNumber: number): Promi
   try {
     const canvas = await renderPage(pdf, pageNumber);
     const { data } = await worker.recognize(canvas, {}, { blocks: true });
+    const readCrop = async (crop: HTMLCanvasElement): Promise<unknown> => {
+      await worker.setParameters({ tessedit_pageseg_mode: SPARSE_TEXT, preserve_interword_spaces: "1" });
+      const read = await worker.recognize(crop, {}, { blocks: true });
+      await worker.setParameters(PASSES[0].options);
+      return read.data;
+    };
     const lines = toLines(data, canvas.height);
     return {
       pageNumber,
@@ -137,6 +171,7 @@ export async function ocrPageImage(bytes: Uint8Array, pageNumber: number): Promi
       text: normalizeUnicodeText(lines.map((line) => line.text).join("\n")),
       confidence: Math.round(data.confidence ?? 0),
       attempts: 1,
+      tables: await tablesOnCanvas(canvas, data, readCrop),
     };
   } finally {
     await worker.terminate();
@@ -180,22 +215,149 @@ function lineCells(words: NonNullable<OcrLine["words"]>, height: number): Array<
   return cells.filter((cell) => cell.text.length > 0);
 }
 
-function toLines(data: unknown, canvasHeight: number): TextLine[] {
+/** Every word Tesseract read, in canvas pixels, for placing text into the boxes the paper drew. */
+export function toWords(data: unknown): GridWord[] {
   const page = data as OcrPage;
   const lines: OcrLine[] =
     page.lines ?? page.blocks?.flatMap((block) => block.paragraphs?.flatMap((paragraph) => paragraph.lines ?? []) ?? []) ?? [];
-  return lines
+  const words: GridWord[] = [];
+  for (const line of lines) {
+    for (const word of line.words ?? []) {
+      const text = (word.text ?? "").trim();
+      if (!text || !word.bbox) continue;
+      words.push({
+        text,
+        x0: word.bbox.x0,
+        x1: word.bbox.x1,
+        top: word.bbox.y0,
+        bottom: word.bbox.y1,
+      });
+    }
+  }
+  return words;
+}
+
+/** A canvas read as grey levels; table rules survive the copy, colours do not matter to them. */
+export function grayFromCanvas(canvas: HTMLCanvasElement): GrayImage {
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  if (!context) throw new Error("Canvas is unavailable in this browser.");
+  const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+  const gray = new Uint8Array(canvas.width * canvas.height);
+  for (let i = 0, p = 0; i < gray.length; i += 1, p += 4) {
+    gray[i] = Math.round(0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2]);
+  }
+  return { data: gray, width: canvas.width, height: canvas.height };
+}
+
+/** Turns detected grids into tables, placing each recognised word into the cell that holds it. */
+function tablesFromWords(grids: TableGrid[], words: GridWord[]): DetectedTable[] {
+  const toPoints = (value: number): number => value / RENDER_SCALE;
+  return grids.map((grid) => {
+    const table = toDetectedTable(grid, words, RENDER_SCALE);
+    return {
+      ...table,
+      x0: toPoints(table.x0),
+      x1: toPoints(table.x1),
+      y0: toPoints(table.y0),
+      y1: toPoints(table.y1),
+      widths: table.widths.map(toPoints),
+    };
+  });
+}
+
+/** A crop of a rendered page, with the offset the crop was taken at. */
+export type CropRead = { data: unknown; x: number; y: number; pending: Promise<unknown> };
+
+/**
+ * The whole page at once is the wrong view of a table: Tesseract merges a cell with the rule beside
+ * it and reads the row label as dirt. Each drawn table is read again from its own crop, as sparse
+ * text, so the cells themselves come out right.
+ */
+export async function readTables(
+  grids: TableGrid[],
+  pageData: unknown,
+  crop: (rect: { x: number; y: number; width: number; height: number }) => Promise<CropRead>,
+): Promise<DetectedTable[]> {
+  if (grids.length === 0) return [];
+  const results: DetectedTable[] = [];
+  for (const grid of grids) {
+    const pad = 4;
+    const rect = {
+      x: Math.max(0, Math.floor(grid.x0) - pad),
+      y: Math.max(0, Math.floor(grid.y0) - pad),
+      width: Math.ceil(grid.x1 - grid.x0) + pad * 2,
+      height: Math.ceil(grid.y1 - grid.y0) + pad * 2,
+    };
+    const read = await crop(rect);
+    const words = toWords(await read.pending).map((word) => ({
+      ...word,
+      x0: word.x0 + read.x,
+      x1: word.x1 + read.x,
+      top: word.top + read.y,
+      bottom: word.bottom + read.y,
+    }));
+    results.push(...tablesFromWords([grid], words.length > 0 ? words : toWords(pageData)));
+  }
+  return results;
+}
+
+/** Reads a canvas's drawn tables, re-reading each one from its own crop. */
+export async function tablesOnCanvas(
+  canvas: HTMLCanvasElement,
+  data: unknown,
+  recognize: (crop: HTMLCanvasElement) => Promise<unknown>,
+  makeCanvas: () => HTMLCanvasElement = () => document.createElement("canvas"),
+): Promise<DetectedTable[]> {
+  const grids = detectTables(grayFromCanvas(canvas), RENDER_SCALE);
+  if (grids.length === 0) return [];
+  return readTables(grids, data, async (rect) => {
+    const crop = makeCanvas();
+    crop.width = rect.width;
+    crop.height = rect.height;
+    const context = crop.getContext("2d");
+    if (!context) throw new Error("Canvas is unavailable in this browser.");
+    context.drawImage(canvas, rect.x, rect.y, rect.width, rect.height, 0, 0, rect.width, rect.height);
+    const pending = recognize(crop).finally(() => {
+      crop.width = 0;
+      crop.height = 0;
+    });
+    return { data, x: rect.x, y: rect.y, pending };
+  });
+}
+
+/** Reads a canvas's drawn tables with the words from an earlier whole-page pass. */
+export function tablesFromGray(gray: GrayImage, data: unknown): DetectedTable[] {
+  const grids = detectTables(gray, RENDER_SCALE);
+  if (grids.length === 0) return [];
+  return tablesFromWords(grids, toWords(data));
+}
+
+export function toLines(data: unknown, canvasHeight: number): TextLine[] {
+  const page = data as OcrPage;
+  const lines: OcrLine[] =
+    page.lines ?? page.blocks?.flatMap((block) => block.paragraphs?.flatMap((paragraph) => paragraph.lines ?? []) ?? []) ?? [];
+  const usable = lines.filter((line) => (line.text ?? "").trim() && line.bbox);
+  // A speck of dust or a stray signature stroke comes back as a line with a huge box. Judging a
+  // line's size against the page's median line keeps those from turning into giant headings.
+  const heights = usable.map((line) => Math.max(1, line.bbox!.y1 - line.bbox!.y0)).sort((a, b) => a - b);
+  const medianHeight = heights.length > 0 ? heights[Math.floor(heights.length / 2)] : 20;
+  const sizeOf = (height: number): number => {
+    const ratio = Math.min(1.5, Math.max(0.75, height / medianHeight));
+    return Math.max(7, (medianHeight / RENDER_SCALE) * 0.82 * ratio);
+  };
+  return usable
     .map((line): TextLine | null => {
-      const text = (line.text ?? "").replace(/\s+/g, " ").trim();
+      const text = stripLeaders((line.text ?? "").replace(/\s+/g, " "));
       const box = line.bbox;
-      if (!text || !box) return null;
+      // A one- or two-letter speck beside a signature is scan noise, not a line of the document.
+      if (!text || !box || [...text].length < 3 || !/[\p{L}\p{N}]/u.test(text)) return null;
       const height = Math.max(1, box.y1 - box.y0);
       const span: TextSpan = {
         text,
         x: box.x0 / RENDER_SCALE,
         width: (box.x1 - box.x0) / RENDER_SCALE,
         y: canvasHeight / RENDER_SCALE - box.y1 / RENDER_SCALE,
-        size: Math.max(7, (height / RENDER_SCALE) * 0.82),
+        size: sizeOf(height),
         bold: false,
       };
       const bangla = BENGALI.test(text);

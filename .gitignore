@@ -10,3 +10,6 @@ tsconfig.tsbuildinfo
 
 # static export output
 out
+
+# fidelity check output (rendered pages and report)
+.fidelity

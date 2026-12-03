@@ -3,6 +3,7 @@ import { analyzeText, normalizeUnicodeText } from "./text";
 import { scoreBengali } from "./bengali";
 import { convertBijoy } from "./bijoy";
 import { loadPdfjs } from "./pdfjs";
+import type { DetectedTable } from "./rules";
 
 export type Align = "left" | "center" | "right" | "justify";
 
@@ -44,6 +45,8 @@ export type ExtractedPage = {
   right: number;
   confidence?: number;
   attempts?: number;
+  /** Tables the paper drew, used instead of guessing columns from word spacing. */
+  tables?: DetectedTable[];
 };
 
 export type ExtractedDocument = {
