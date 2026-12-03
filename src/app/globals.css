@@ -2673,10 +2673,20 @@ select {
 
 .ws-panel .doc-row {
   grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
   border: 0;
-  padding: 9px 8px;
-  margin: 0 -8px;
+  padding: 10px 0;
+  margin: 0;
   border-radius: 8px;
+}
+
+.ws-panel .doc-row__status {
+  justify-self: end;
+  min-width: 0;
+}
+
+.ws-panel .doc-row__status .pill {
+  white-space: nowrap;
 }
 
 .ws-panel .doc-row__num,
