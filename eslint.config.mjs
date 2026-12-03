@@ -9,6 +9,7 @@ export default defineConfig([
     ".next/**",
     "node_modules/**",
     ".data/**",
+    ".fidelity/**",
     "out/**",
     "public/**",
     "next-env.d.ts",

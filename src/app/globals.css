@@ -1977,7 +1977,7 @@ select {
 
 .docx-tool__card {
   border: 1px solid var(--line);
-  border-radius: var(--r-md);
+  border-radius: var(--r-lg);
   background: var(--surface);
   padding: 20px;
   display: flex;
@@ -1996,7 +1996,7 @@ select {
   max-height: 280px;
   overflow: auto;
   white-space: pre-wrap;
-  font-family: var(--font-bangla);
+  font-family: var(--font-sans);
   font-size: 13.5px;
   line-height: 1.7;
   background: var(--paper);
