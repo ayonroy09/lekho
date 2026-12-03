@@ -1,4 +1,5 @@
 import type { TextLine, TextSpan } from "./extract";
+import { repairOcrText } from "./ocr-repair";
 import { openPdf } from "./pdfjs";
 import { detectTables, toDetectedTable, type DetectedTable, type GrayImage, type GridWord, type TableGrid } from "./rules";
 import { normalizeUnicodeText, stripLeaders } from "./text";
@@ -108,8 +109,13 @@ export async function ocrPages(
       for (let attempt = 0; attempt < maxAttempts && !bestGood; attempt += 1) {
         await worker.setParameters(PASSES[attempt].options);
         const { data } = await worker.recognize(canvas, {}, { blocks: true });
-        const lines = toLines(data, canvas.height);
-        const text = normalizeUnicodeText(lines.map((line) => line.text).join("\n"));
+        const lines = toLines(data, canvas.height).map((line) => ({
+          ...line,
+          text: repairOcrText(line.text),
+          spans: line.spans.map((span) => ({ ...span, text: repairOcrText(span.text) })),
+          cells: line.cells.map((cell) => ({ ...cell, text: repairOcrText(cell.text) })),
+        }));
+        const text = repairOcrText(normalizeUnicodeText(lines.map((line) => line.text).join("\n")));
         const score = pageScore(text, Math.round(data.confidence ?? 0));
         const coverage = score.coverage ?? 0;
         // Faint print can make a confident pass stop halfway down the page. A fuller read wins;
@@ -134,11 +140,14 @@ export async function ocrPages(
       if (best && needsLowerBand(best.lines, canvas.height / RENDER_SCALE)) {
         const extra = await readLowerBand(canvas, best.lines, worker);
         if (extra.length > 0) {
-          const lines = mergeLines(best.lines, extra);
+          const lines = mergeLines(
+            best.lines,
+            extra.map((line) => ({ ...line, text: repairOcrText(line.text) })),
+          );
           best = {
             ...best,
             lines,
-            text: normalizeUnicodeText(lines.map((line) => line.text).join("\n")),
+            text: repairOcrText(normalizeUnicodeText(lines.map((line) => line.text).join("\n"))),
           };
         }
       }

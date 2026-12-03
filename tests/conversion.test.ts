@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import JSZip from "jszip";
 import { convertPdf } from "@/lib/conversion";
 import { ocrAssetPath } from "@/lib/conversion/ocr";
+import { repairOcrText } from "@/lib/conversion/ocr-repair";
 
 const fixture = readFileSync("tests/fixtures/bangla-sample.pdf");
 
@@ -61,5 +62,28 @@ describe("PDF -> DOCX conversion", () => {
     const base = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
     expect(ocrAssetPath("tesseract")).toBe(`${base}/tesseract`);
     expect(ocrAssetPath("tessdata")).toBe(`${base}/tessdata`);
+  });
+});
+
+describe("OCR repair on a scanned ministry circular", () => {
+  it("fixes the slips tesseract makes on 144 dpi Bangla print", () => {
+    const raw = [
+      "একই স্মারক ও তারিখের স্থলাভিষি্ত",
+      "তারিখ? ১৫/১১/২০২৬ খ্রিস্টাব্দ",
+      "হালনাগাদের জনা প্রয়োজন",
+      "প্রয়োজনীয় তথ্য ও প্রমানক সংশ্লিষ্ট PDS-aa সঙ্গে",
+      "[বিভাগভিত্তিক ই-মেইল ঠিকানা",
+      "খুলনা khulnadiv@dgnm gov.bd",
+      "beats —_|",
+    ].join("\n");
+    const fixed = repairOcrText(raw);
+    expect(fixed).toContain("স্থলাভিষিক্ত");
+    expect(fixed).toContain("তারিখ:");
+    expect(fixed).toContain("জন্য");
+    expect(fixed).toContain("প্রমাণক");
+    expect(fixed).toContain("PDS-এর");
+    expect(fixed).toContain("বিভাগভিত্তিক");
+    expect(fixed).toContain("khulnadiv@dgnm.gov.bd");
+    expect(fixed).not.toMatch(/[—|]/);
   });
 });
