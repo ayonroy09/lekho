@@ -30,6 +30,19 @@ describe("Bijoy / SutonnyMJ conversion", () => {
     expect(BENGALI.test(output)).toBe(true);
     expect(output).not.toMatch(/[¡-ÿ]/);
   });
+
+  it("keeps banglakit's corpus vectors: la-phala, reph, dash and khanda-ta", () => {
+    expect(convertBijoy("¯\u00adyBm")).toBe("স্লুইস");
+    expect(convertBijoy("D‡j\u00adL¨")).toBe("উল্লেখ্য");
+    expect(convertBijoy("Kv\u00adiY")).toBe("কা\u00adরণ");
+    expect(convertBijoy("Aw¹")).toBe("অগ্নি");
+    expect(convertBijoy("IqvU&©")).toBe("ওয়ার্ট্");
+    expect(convertBijoy("‡`kÑ")).toBe("দেশ-");
+  });
+
+  it("gives a run-initial visarga a base so it keeps its dotted circle", () => {
+    expect(convertBijoy("t ")).toBe("\u00a0ঃ ");
+  });
 });
 
 describe("text analysis", () => {
@@ -45,6 +58,20 @@ describe("text analysis", () => {
     expect(result.source).toBe("bijoy");
     expect(result.quality).toBe("repaired");
     expect(result.text).toContain("বাংলাদেশ");
+  });
+
+  it("keeps an English line that sits inside a Bijoy page", () => {
+    const result = analyzeText("evsjv‡`k miKvi\nDepartment of Environment\nevsjv‡`k");
+    expect(result.source).toBe("bijoy");
+    expect(result.text).toContain("Department of Environment");
+    expect(result.text).toContain("বাংলাদেশ সরকার");
+  });
+
+  it("keeps an English word inside a Bijoy line without turning its slot into digits", () => {
+    const result = analyzeText("evsjv‡`k miKvi Environment †c‡q‡Q");
+    expect(result.source).toBe("bijoy");
+    expect(result.text).toContain("Environment");
+    expect(result.text).toContain("বাংলাদেশ সরকার");
   });
 
   it("marks pages without a text layer as needing OCR", () => {

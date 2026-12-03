@@ -14,8 +14,18 @@ const TABS: Array<{ id: Tab; label: string; icon: typeof Wrench }> = [
   { id: "translate", label: "অনুবাদ", icon: Languages },
 ];
 
-export function TextTools({ text, filename }: { text: string; filename: string }) {
-  const [tab, setTab] = useState<Tab>("check");
+export function TextTools({
+  text,
+  filename,
+  only,
+  standalone = false,
+}: {
+  text: string;
+  filename: string;
+  only?: Tab;
+  standalone?: boolean;
+}) {
+  const [tab, setTab] = useState<Tab>(only ?? "check");
   const [working, setWorking] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [edited, setEdited] = useState(text);
@@ -117,24 +127,37 @@ export function TextTools({ text, filename }: { text: string; filename: string }
         <Sparkles size={16} aria-hidden="true" />
       </div>
 
-      <div className="tools__tabs" role="tablist" aria-label="লেখার টুল">
-        {TABS.map(({ id, label, icon: Icon }) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={tab === id}
-            className={`tools__tab${tab === id ? " is-active" : ""}`}
-            onClick={() => {
-              setTab(id);
-              setNote(null);
-            }}
-          >
-            <Icon size={14} aria-hidden="true" />
-            {label}
-          </button>
-        ))}
-      </div>
+      {standalone && (
+        <textarea
+          className="textarea"
+          aria-label="আপনার লেখা"
+          rows={6}
+          value={source}
+          placeholder="এখানে বাংলা লেখা দিন…"
+          onChange={(event) => setEdited(event.target.value)}
+        />
+      )}
+
+      {!only && (
+        <div className="tools__tabs" role="tablist" aria-label="লেখার টুল">
+          {TABS.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={tab === id}
+              className={`tools__tab${tab === id ? " is-active" : ""}`}
+              onClick={() => {
+                setTab(id);
+                setNote(null);
+              }}
+            >
+              <Icon size={14} aria-hidden="true" />
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {note && (
         <p className="note-strip note-strip--warn" role="status">
@@ -152,6 +175,7 @@ export function TextTools({ text, filename }: { text: string; filename: string }
             aria-label="যাচাই করার লেখা"
             value={source}
             rows={5}
+            hidden={standalone}
             onChange={(event) => setEdited(event.target.value)}
           />
           <div className="stack">

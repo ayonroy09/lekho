@@ -17,6 +17,16 @@ describe("Avro-style transliteration", () => {
   it("keeps a consonant cluster with a hasanta", () => {
     expect(transliterate("kk")).toContain("্");
   });
+
+  it("builds real conjuncts and reads the schwa the way writers type it", () => {
+    expect(transliterate("akkash")).toBe("আক্কাশ");
+    expect(transliterate("shundor")).toBe("শুন্দর");
+    expect(transliterate("skul")).toBe("স্কুল");
+    expect(transliterate("khela")).toBe("খেলা");
+    expect(transliterate("muRi")).toBe("মুড়ি");
+    expect(transliterate("kemon acho")).toBe("কেমন আছো");
+    expect(transliterate("bhalo")).toBe("ভালো");
+  });
 });
 
 describe("Bengali stemmer", () => {

@@ -9,6 +9,7 @@
  */
 
 const REPH = "\uE000";
+const SOFT_HYPHEN = "\uE001";
 const ZWJ = "\u200D";
 const HAL = "্";
 
@@ -117,7 +118,7 @@ const MAP: Array<[string, string]> = [
   ["\u00d3", "\u201d"],
   ["\u00d4", "\u2018"],
   ["\u00d5", "\u2019"],
-  ["\u00d1", "\u2013"],
+  ["\u00d1", "-"],
   ["^", "্ব"],
   ["\u2018", "্তু"],
   ["\u2019", "্থ"],
@@ -143,7 +144,7 @@ const MAP: Array<[string, string]> = [
   ["\u00aa", "্র"],
   ["\u00ab", "্র"],
   ["\u00ac", "্ল"],
-  ["\u00ad", "্ল"],
+  ["\u00ad", "\uE001"],
   ["\u00ae", "ষ্"],
   ["\u00af", "স্"],
   ["\u00b0", "ক্ক"],
@@ -155,7 +156,7 @@ const MAP: Array<[string, string]> = [
   ["\u00b6", "ক্ষ"],
   ["\u00b7", "ক্স"],
   ["\u00b8", "গু"],
-  ["\u00b9", "জ্ঞ"],
+  ["\u00b9", "গ্ন"],
   ["\u00ba", "গ্দ"],
   ["\u00bb", "গ্ধ"],
   ["\u00bc", "ঙ্ক"],
@@ -263,6 +264,14 @@ export function convertBijoy(input: string): string {
   text = text.replace(/(?<![¤¯®])ú/g, "c");
 
   let out = text.replace(glyphPattern, (match) => table.get(match) ?? match);
+  out = [...out]
+    .map((char, index, all) => {
+      if (char !== SOFT_HYPHEN) return char;
+      const previous = all[index - 1] ?? "";
+      if (previous === HAL) return "ল";
+      return CONSONANTS.has(previous) || previous === NUKTA ? "্ল" : "\u00ad";
+    })
+    .join("");
   out = out.split(HAL + HAL).join(HAL);
   out = out.split("অা").join("আ");
 
@@ -294,7 +303,7 @@ export function convertBijoy(input: string): string {
     const rephAt = chars.indexOf(REPH, i);
     if (rephAt === -1) break;
     let start = rephAt;
-    while (start - 1 >= 0 && SIGNS.has(chars[start - 1])) start -= 1;
+    while (start - 1 >= 0 && (SIGNS.has(chars[start - 1]) || chars[start - 1] === HAL)) start -= 1;
     if (start - 1 >= 0 && (CONSONANTS.has(chars[start - 1]) || chars[start - 1] === NUKTA)) {
       start = clusterStart(chars, start - 1);
     }
@@ -310,5 +319,6 @@ export function convertBijoy(input: string): string {
   out = out.split("\u09c7\u0981\u09d7").join("\u09cc\u0981");
   out = out.split("\u09c7\u0981\u09be").join("\u09cb\u0981");
   out = out.split("অা").join("আ");
+  out = out.replace(/(^|[^\u0980-\u09FF\u200c\u200d])ঃ/g, "$1\u00a0ঃ");
   return out.normalize("NFC");
 }

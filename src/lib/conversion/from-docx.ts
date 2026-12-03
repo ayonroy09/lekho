@@ -1,6 +1,7 @@
 import JSZip from "jszip";
 import { scoreBengali } from "./bengali";
 import { convertBijoy } from "./bijoy";
+import { classifyScript, runFontHint } from "./classify";
 import { analyzeText } from "./text";
 
 /**
@@ -20,7 +21,6 @@ export type DocxRepair = {
 };
 
 const TEXT_PART = /^word\/(document|header\d*|footer\d*|footnotes|endnotes)\.xml$/;
-const LEGACY_MARKERS = /[¡¢£¤¥¦§¨©ª«¬®¯°±²³´µ¶·¸¹º»¼½¾¿‡†’‘“”]/g;
 const HAS_LEGACY_MARKER = /[¡¢£¤¥¦§¨©ª«¬®¯°±²³´µ¶·¸¹º»¼½¾¿‡†’‘“”]/;
 const BENGALI_FONT = "Hind Siliguri";
 
@@ -54,11 +54,13 @@ function ensureBengaliFont(runXml: string): string {
   return runXml.replace(/<w:rPr>[\s\S]*?<\/w:rPr>/, `<w:rPr>${next}</w:rPr>`);
 }
 
-function isLegacyRun(text: string): boolean {
-  const markers = (text.match(LEGACY_MARKERS) ?? []).length;
-  const latin = (text.match(/[A-Za-z]/g) ?? []).length;
-  const bengali = (text.match(/[\u0980-\u09FF]/g) ?? []).length;
-  return markers > 0 || (latin > 0 && bengali === 0 && !/[à-ÿ]/i.test(text));
+/**
+ * A run is legacy when the classifier says its bytes are Bijoy. The run's declared font decides
+ * first: English typed in Times New Roman inside a SutonnyMJ file must stay English, and
+ * *OMJ/Kalpurush runs are already Unicode. Only fontless runs fall back to the byte score.
+ */
+function isLegacyRun(text: string, fontHint?: string): boolean {
+  return classifyScript(text, fontHint).script === "bijoy";
 }
 
 function repairPart(xml: string): { xml: string; changed: number; text: string } {
@@ -69,7 +71,8 @@ function repairPart(xml: string): { xml: string; changed: number; text: string }
     if (texts.length === 0) return run;
     const raw = decodeXml(texts.map((match) => match[1]).join(""));
     collected.push(raw);
-    if (!isLegacyRun(raw)) return run;
+    const fontHint = runFontHint(run.match(/<w:rPr>[\s\S]*?<\/w:rPr>/)?.[0]);
+    if (!isLegacyRun(raw, fontHint)) return run;
     let cursor = 0;
     const rewritten = run.replace(/<w:t(\s[^>]*)?>([\s\S]*?)<\/w:t>/g, (_match, attributes: string | undefined, body: string) => {
       const converted = convertBijoy(decodeXml(body));

@@ -24,6 +24,7 @@
   --slate-soft: #e9e4d9;
 
   --font-display: "Tiro Bangla", "Hind Siliguri", "Noto Serif Bengali", "Nirmala UI", serif;
+  --font-kalpurush-face: var(--font-kalpurush), "Kalpurush", "Hind Siliguri", "Noto Sans Bengali", "Nirmala UI", sans-serif;
   --font-sans: "Hind Siliguri", "Noto Sans Bengali", "Nirmala UI", "Bangla MN", system-ui, -apple-system, sans-serif;
   --font-mono: "SFMono-Regular", ui-monospace, Menlo, Consolas, "Hind Siliguri", monospace;
 
@@ -62,6 +63,11 @@ body {
 ::selection {
   background: var(--accent);
   color: var(--surface);
+}
+
+/* Bengali reading copy in Kalpurush, for headings and text people actually read on the site. */
+.bangla-book {
+  font-family: var(--font-kalpurush-face);
 }
 
 a {

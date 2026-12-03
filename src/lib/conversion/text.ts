@@ -1,6 +1,7 @@
 import type { PageQuality, TextSource } from "@/lib/types";
 import { scoreBengali } from "./bengali";
 import { convertBijoy } from "./bijoy";
+import { classifyScript } from "./classify";
 
 const BENGALI = /[\u0980-\u09FF]/g;
 const LATIN = /[A-Za-z]/g;
@@ -21,6 +22,48 @@ export function countMatches(text: string, pattern: RegExp): number {
 
 /** Words the publisher typed in Latin inside a Bijoy run would be read as Bijoy; keep obvious English tokens. */
 const LATIN_WORD = /\b[A-Za-z]{4,}\b/g;
+
+/**
+ * A publisher sets an English sentence *inside* a Bijoy page — a name, a heading, an address.
+ * Those lines are pure ASCII, as Bijoy is, so the page-level test cannot see them; the classifier
+ * can, and such a line must reach the Word file exactly as typed.
+ */
+function isEnglishLine(line: string): boolean {
+  if (!line.trim() || /[^\x00-\x7F]/.test(line)) return false;
+  const words = line.split(/[^A-Za-z]+/).filter((word) => word.length >= 3);
+  if (words.length < 2) return false;
+  return classifyScript(line).script === "latin";
+}
+
+function convertMixedBijoy(raw: string): { text: string; keptLatin: number } {
+  let keptLatin = 0;
+  const text = raw
+    .split("\n")
+    .map((line) => {
+      if (isEnglishLine(line)) {
+        keptLatin += (line.match(/[A-Za-z]/g) ?? []).length;
+        return line;
+      }
+      // "miKvi" is সরকার in Bijoy, yet it looks like camelCase; the classifier tells the two apart,
+      // so only words that really are Latin prose survive the repair.
+      const stash: string[] = [];
+      let working = line;
+      // Slots are private-use characters, never ASCII digits: convertBijoy maps 0–9 to Bengali
+      // digits, and U+E000/U+E001 are its own reph and soft-hyphen markers.
+      for (const word of line.match(LATIN_WORD) ?? []) {
+        if (classifyScript(word).script !== "latin") continue;
+        working = working.split(word).join(String.fromCharCode(0xe100 + stash.length));
+        stash.push(word);
+      }
+      let converted = convertBijoy(working);
+      stash.forEach((word, index) => {
+        converted = converted.split(String.fromCharCode(0xe100 + index)).join(word);
+      });
+      return converted;
+    })
+    .join("\n");
+  return { text, keptLatin };
+}
 
 /**
  * Dotted fill-in leaders ("........" or "-------") and the marks a printed rule leaves behind are not
@@ -83,22 +126,14 @@ export function analyzeText(raw: string): AnalyzedText {
     (bengali === 0 && latin >= 4 && latin === compact.replace(/[^A-Za-z]/g, "").length && !looksEnglish && !hasAccentedLatin);
 
   if (legacyLikely) {
-    const latinWords = compact.match(LATIN_WORD) ?? [];
-    const protectedWords = latinWords.filter((word) => /[A-Z]{2,}|[a-z]{2,}[A-Z]/.test(word));
-    let working = raw;
-    const stash: string[] = [];
-    for (const word of protectedWords) {
-      working = working.split(word).join(`\uE200${stash.length}\uE201`);
-      stash.push(word);
-    }
-    let converted = convertBijoy(working);
-    stash.forEach((word, index) => {
-      converted = converted.split(`\uE200${index}\uE201`).join(word);
-    });
+    const mixed = convertMixedBijoy(raw);
+    const converted = mixed.text;
     const repairedBengali = countMatches(converted, BENGALI);
     // A real Bijoy page turns almost all of its Latin glyphs into Bengali; anything less is prose
-    // that only looked legacy (English with accents, legal references, URLs).
-    if (repairedBengali >= 6 && repairedBengali >= latin * 0.5) {
+    // that only looked legacy (English with accents, legal references, URLs). Lines kept as English
+    // on purpose are not counted as unconverted.
+    const convertibleLatin = latin - mixed.keptLatin;
+    if (repairedBengali >= 6 && repairedBengali >= convertibleLatin * 0.5) {
       const text = normalizeUnicodeText(converted);
       // Shaped Bengali is not the same as Bengali words: a layer that was never words stays
       // unreadable after a Bijoy repair, and must go to OCR instead of into the Word file.

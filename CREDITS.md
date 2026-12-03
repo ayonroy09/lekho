@@ -48,6 +48,21 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+### banglakit/converter — MIT
+
+`src/lib/conversion/classify.ts` is a TypeScript port of the script classifier in **banglakit/converter**
+by Aniruddha Adhikary (<https://github.com/banglakit/converter>), with its bigram LLR table
+(`src/lib/conversion/data/bijoy-llr.ts`), English wordlist (`data/english-words.ts`) and golden
+conversion vectors used in `tests/bijoy.test.ts`. MIT notice: Copyright (c) 2025 Aniruddha Adhikary;
+permission is granted, free of charge, to use, copy, modify, merge, publish, distribute, sublicense
+and/or sell copies, provided this notice is included. THE SOFTWARE IS PROVIDED "AS IS".
+
+### bnbphoneticparser — MIT
+
+The Banglish → Bengali rule table and conversion order in `src/lib/bangla-kit.ts` follow
+**bnbphoneticparser** by Porimol Chandro (<https://github.com/porimol/bnbphoneticparser>), MIT, same
+terms as above with Copyright (c) Porimol Chandro.
+
 ### Runtime libraries
 
 - **PDF.js** (Mozilla) — Apache License 2.0. PDF text-layer extraction and in-browser page rendering.
@@ -70,6 +85,8 @@ SOFTWARE.
   computer with no Bengali font installed.
 - **Noto Serif Bengali** — Google Fonts, SIL Open Font License 1.1. Embedded in the committed test
   fixture PDF only.
+- **Kalpurush** — Tanbin Islam Siyam / OmicronLab, SIL Open Font License 1.1 with Reserved Font Name.
+  `public/fonts/Kalpurush-Regular.ttf`; Bengali reading copy on the site (`.bangla-book`).
 
 ### OCR
 

@@ -14,6 +14,20 @@ async function docxWith(text: string): Promise<Uint8Array> {
   return new Uint8Array(await blob.arrayBuffer());
 }
 
+async function docxWithRuns(runs: Array<{ text: string; font: string }>): Promise<Uint8Array> {
+  const document = new Document({
+    sections: [
+      {
+        children: runs.map(
+          (run) => new Paragraph({ children: [new TextRun({ text: run.text, font: run.font })] }),
+        ),
+      },
+    ],
+  });
+  const blob = await Packer.toBlob(document);
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
 async function documentXml(bytes: Uint8Array): Promise<string> {
   const zip = await JSZip.loadAsync(bytes);
   return zip.file("word/document.xml")!.async("string");
@@ -37,5 +51,20 @@ describe("repairDocx", () => {
     expect(result.changedRuns).toBe(0);
     const xml = await documentXml(new Uint8Array(await result.blob.arrayBuffer()));
     expect(xml).toContain("শাপলা");
+  });
+
+  it("keeps English runs typed in a Latin font inside a Bijoy file", async () => {
+    const bytes = await docxWithRuns([
+      { text: LEGACY, font: "SutonnyMJ" },
+      { text: "Department of Environment", font: "Times New Roman" },
+      { text: "eva¨Zvg~jK", font: "Times New Roman" },
+    ]);
+    const result = await repairDocx(bytes, "mixed.docx");
+    expect(result.source).toBe("bijoy");
+    expect(result.changedRuns).toBe(2);
+    const xml = await documentXml(new Uint8Array(await result.blob.arrayBuffer()));
+    expect(xml).toContain("Department of Environment");
+    expect(xml).toContain("বাধ্যতামূলক");
+    expect(xml).not.toContain("eva¨Zvg~jK");
   });
 });
