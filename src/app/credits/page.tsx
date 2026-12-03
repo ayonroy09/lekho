@@ -50,6 +50,14 @@ export default function CreditsPage() {
             <a href="https://github.com/ragib06/ansibangla" target="_blank" rel="noreferrer">github.com/ragib06/ansibangla</a>
           </li>
           <li>
+            <b>bnbphoneticparser</b> — Porimol Chandro (MIT)। রোমান → বাংলা ফোনেটিক ইঞ্জিন।{" "}
+            <a href="https://github.com/porimol/bnbphoneticparser" target="_blank" rel="noreferrer">github.com/porimol/bnbphoneticparser</a>
+          </li>
+          <li>
+            <b>banglascriptbot</b> — Joy Bose (MIT)। ITRANS নিয়মে রোমান থেকে বাংলা লেখার ধাঁচ।{" "}
+            <a href="https://github.com/joyboseroy/banglascriptbot" target="_blank" rel="noreferrer">github.com/joyboseroy/banglascriptbot</a>
+          </li>
+          <li>
             <b>PDF.js</b> — Mozilla (Apache-2.0)। PDF-এর লেখার স্তর ও অবস্থান পড়া।
           </li>
           <li>

@@ -13,6 +13,11 @@ const TOOLS = [
     blurb: "ami kemon acho লিখলে কেমন আছো হয়ে যাবে — Avro-ধাঁচে, যুক্তাক্ষরসহ।",
   },
   {
+    href: "/tools/roman",
+    title: "বাংলা → রোমান",
+    blurb: "বাংলা লেখা ইংরেজি অক্ষরে — ami bangla likhi। খোঁজা বা শেখার জন্য।",
+  },
+  {
     href: "/tools/spellcheck",
     title: "বানান যাচাই",
     blurb: "ভাঙা যুক্তাক্ষর, ভুল চিহ্ন আর পুরনো বানান ধরে মেরামতের পরামর্শ দেয়।",

@@ -61,7 +61,22 @@ and/or sell copies, provided this notice is included. THE SOFTWARE IS PROVIDED "
 
 The Banglish → Bengali rule table and conversion order in `src/lib/bangla-kit.ts` follow
 **bnbphoneticparser** by Porimol Chandro (<https://github.com/porimol/bnbphoneticparser>), MIT, same
-terms as above with Copyright (c) Porimol Chandro.
+terms as above with Copyright (c) Porimol Chandro. The reverse Bengali → Roman map in the same file is
+Lekho's own, written against the conventions that engine and
+shahariar-shibli/Automatic-Back-Transliteration-of-Romanized-Bengali-to-Bengali use.
+
+### banglascriptbot — MIT
+
+The ITRANS → Bengali scheme in `src/lib/bangla-kit.ts` (`transliterateItrans`) follows the scheme
+**banglascriptbot** by Joy Bose (<https://github.com/joyboseroy/banglascriptbot>) hands to
+indic-transliteration. MIT, Copyright (c) 2025 Joy; same terms as above.
+
+### Evaluated, not copied
+
+- **shehabic/LanguageTools** — Bijoy → Unicode converter (AGPL-3.0). Its map conflicts with the
+  SutonnyMJ/PDF-tuned ansibangla map this project already ships, so no code was taken.
+- **rafiul254/AI_Power-Banglish-keyboard** — its conversion is a call to a hosted LLM with a
+  user-supplied key, not a local table, so nothing could be ported offline.
 
 ### Runtime libraries
 

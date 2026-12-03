@@ -218,6 +218,103 @@ export function transliterate(source: string): string {
     .join("");
 }
 
+/**
+ * ITRANS → Bengali, the scheme banglascriptbot hands to indic-transliteration
+ * (https://github.com/joyboseroy/banglascriptbot). A consonant takes `্` unless
+ * a vowel follows it; `a` after a consonant is the inherent vowel and prints
+ * nothing, so `rAma` is রাম and `kShetra` is ক্ষেত্র.
+ */
+const ITRANS_CONSONANTS: Record<string, string> = {
+  kSh: "ক্ষ", "j~n": "জ্ঞ", "~N": "ঙ", "~n": "ঞ",
+  kh: "খ", gh: "ঘ", ch: "চ", Ch: "ছ", chh: "ছ", jh: "ঝ",
+  Th: "ঠ", Dh: "ঢ", th: "থ", dh: "ধ", ph: "ফ", bh: "ভ",
+  sh: "শ", Sh: "ষ",
+  k: "ক", g: "গ", j: "জ", T: "ট", D: "ড", N: "ণ", t: "ত", d: "দ", n: "ন",
+  p: "প", b: "ব", m: "ম", y: "য", r: "র", l: "ল", v: "ব", w: "ব", s: "স",
+  h: "হ", L: "ল", c: "চ", q: "ক", x: "ক্স", f: "ফ", z: "জ",
+};
+
+const ITRANS_VOWELS: Record<string, string> = {
+  RRi: "ঋ", "R^i": "ঋ", ai: "ঐ", au: "ঔ", aa: "আ", ii: "ঈ", uu: "ঊ", ee: "ঈ",
+  oo: "ঊ", a: "অ", i: "ই", u: "উ", e: "এ", o: "ও",
+  A: "আ", I: "ঈ", U: "ঊ", E: "এ", O: "ও",
+};
+
+const ITRANS_MATRAS: Record<string, string> = {
+  RRi: "ৃ", "R^i": "ৃ", ai: "ৈ", au: "ৌ", aa: "া", ii: "ী", uu: "ূ", ee: "ী",
+  oo: "ূ", a: "", i: "ি", u: "ু", e: "ে", o: "ো",
+  A: "া", I: "ী", U: "ূ", E: "ে", O: "ো",
+};
+
+const ITRANS_MARKS: Record<string, string> = {
+  ".n": "ং", ".m": "ং", M: "ং", H: "ঃ", ".N": "ঁ",
+};
+
+const ITRANS_TOKENS = [
+  ...Object.keys(ITRANS_CONSONANTS),
+  ...Object.keys(ITRANS_VOWELS),
+  ...Object.keys(ITRANS_MARKS),
+].sort((left, right) => right.length - left.length);
+
+function itransToken(text: string, index: number): string {
+  for (const token of ITRANS_TOKENS) {
+    if (text.startsWith(token, index)) return token;
+  }
+  return text[index] ?? "";
+}
+
+/** ITRANS typing to Bengali: `rAma` → রাম, `saMskRRita` → সংস্কৃত. */
+export function transliterateItrans(source: string): string {
+  let out = "";
+  for (let index = 0; index < source.length; ) {
+    const token = itransToken(source, index);
+    if (!token) break;
+    const consonant = ITRANS_CONSONANTS[token];
+    if (consonant) {
+      out += consonant;
+      index += token.length;
+      const next = itransToken(source, index);
+      if (next && ITRANS_MATRAS[next] !== undefined) {
+        out += ITRANS_MATRAS[next];
+        index += next.length;
+      } else {
+        out += "্";
+      }
+      continue;
+    }
+    if (ITRANS_MARKS[token]) out += ITRANS_MARKS[token];
+    else if (ITRANS_VOWELS[token]) out += ITRANS_VOWELS[token];
+    else out += token;
+    index += token.length;
+  }
+  return out;
+}
+
+const BENGALI_TO_ROMAN: Record<string, string> = {
+  "অ": "o", "আ": "a", "ই": "i", "ঈ": "ii", "উ": "u", "ঊ": "uu", "ঋ": "ri",
+  "এ": "e", "ঐ": "oi", "ও": "o", "ঔ": "ou",
+  "ক": "k", "খ": "kh", "গ": "g", "ঘ": "gh", "ঙ": "ng", "চ": "ch", "ছ": "chh",
+  "জ": "j", "ঝ": "jh", "ঞ": "n", "ট": "t", "ঠ": "th", "ড": "d", "ঢ": "dh",
+  "ণ": "n", "ত": "t", "থ": "th", "দ": "d", "ধ": "dh", "ন": "n", "প": "p",
+  "ফ": "ph", "ব": "b", "ভ": "bh", "ম": "m", "য": "y", "র": "r", "ল": "l",
+  "শ": "sh", "ষ": "Sh", "স": "s", "হ": "h", "\u09dc": "R", "\u09dd": "Rh", "\u09df": "y",
+  "ৎ": "t",
+  "া": "a", "ি": "i", "ী": "ii", "ু": "u", "ূ": "uu", "ৃ": "ri", "ে": "e",
+  "ৈ": "oi", "ো": "o", "ৌ": "ou",
+  "্": "", "ং": "ng", "ঃ": "h", "ঁ": "n", "।": ".",
+};
+
+/** Bengali to Roman letters, the reverse direction of the Avro engine above. */
+export function toBanglish(source: string): string {
+  const composed = source
+    .replace(/\u09a1\u09bc/g, "\u09dc")
+    .replace(/\u09a2\u09bc/g, "\u09dd")
+    .replace(/\u09af\u09bc/g, "\u09df");
+  return [...composed]
+    .map((char) => BENGALI_TO_ROMAN[char] ?? char)
+    .join("");
+}
+
 const SUFFIXES = [
   "গুলোকে",
   "গুলোর",

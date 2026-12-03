@@ -4,7 +4,9 @@ import {
   stopwordCounts,
   toAsciiDigits,
   toBanglaDigits,
+  toBanglish,
   transliterate,
+  transliterateItrans,
 } from "@/lib/bangla-kit";
 
 describe("Avro-style transliteration", () => {
@@ -26,6 +28,23 @@ describe("Avro-style transliteration", () => {
     expect(transliterate("muRi")).toBe("মুড়ি");
     expect(transliterate("kemon acho")).toBe("কেমন আছো");
     expect(transliterate("bhalo")).toBe("ভালো");
+  });
+});
+
+describe("ITRANS transliteration", () => {
+  it("builds vowels, matras and conjuncts the ITRANS way", () => {
+    expect(transliterateItrans("rAma")).toBe("রাম");
+    expect(transliterateItrans("saMskRRita")).toBe("সংস্কৃত");
+    expect(transliterateItrans("j~nAna")).toBe("জ্ঞান");
+    expect(transliterateItrans("kShetra")).toBe("ক্ষেত্র");
+  });
+});
+
+describe("Bengali to Roman", () => {
+  it("romanizes words with the usual Avro conventions", () => {
+    expect(toBanglish("আমি বাংলা লিখি")).toBe("ami bangla likhi");
+    expect(toBanglish("বাংলাদেশ")).toBe("bangladesh");
+    expect(toBanglish("মুড়ি")).toBe("muRi");
   });
 });
 

@@ -125,6 +125,21 @@ export function analyzeText(raw: string): AnalyzedText {
     (markers >= 1 && latin >= 4) ||
     (bengali === 0 && latin >= 4 && latin === compact.replace(/[^A-Za-z]/g, "").length && !looksEnglish && !hasAccentedLatin);
 
+  // A PDF printed with a broken font table stores one glyph per letter: Latin-looking, punctuation
+  // dense, and not English. Measured on a real ministry scan: 0.33 symbols per letter against ~0.03
+  // for English prose. Repairing such a layer would invent Bengali letters, so the page goes to OCR.
+  const letters = compact.replace(/[^A-Za-z]/g, "").length;
+  const symbols = compact.replace(/[\p{L}\p{N}\s]/gu, "").length;
+  if (bengali === 0 && letters >= 40 && symbols / letters > 0.12 && !looksEnglish) {
+    return {
+      text: "",
+      source: "unicode",
+      quality: "garbled",
+      repaired: false,
+      note: "লেখার স্তরটি অর্থহীন গ্লিফ — পাতাটি OCR দিয়ে আবার পড়া হবে",
+    };
+  }
+
   if (legacyLikely) {
     const mixed = convertMixedBijoy(raw);
     const converted = mixed.text;

@@ -7,7 +7,9 @@ import {
   stopwordCounts,
   toAsciiDigits,
   toBanglaDigits,
+  toBanglish,
   transliterate,
+  transliterateItrans,
 } from "@/lib/bangla-kit";
 
 const panel: React.CSSProperties = {
@@ -21,26 +23,64 @@ const panel: React.CSSProperties = {
 
 export function TypingTool() {
   const [roman, setRoman] = useState("ami bangla likhi");
+  const [scheme, setScheme] = useState<"avro" | "itrans">("avro");
+  const bengali = scheme === "avro" ? transliterate(roman) : transliterateItrans(roman);
   return (
     <div style={panel}>
       <label htmlFor="roman-typing" style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 600 }}>
         <Keyboard size={16} /> রোমানে লিখুন
       </label>
+      <select
+        aria-label="লেখার নিয়ম"
+        className="input"
+        value={scheme}
+        onChange={(event) => setScheme(event.target.value === "itrans" ? "itrans" : "avro")}
+      >
+        <option value="avro">Avro ধাঁচ (ami, kemon acho)</option>
+        <option value="itrans">ITRANS (rAma, saMskRRita)</option>
+      </select>
       <textarea
         id="roman-typing"
         className="textarea"
         rows={4}
         value={roman}
         onChange={(event) => setRoman(event.target.value)}
-        placeholder="ami kemon acho — bangla hobe"
+        placeholder={scheme === "avro" ? "ami kemon acho — bangla hobe" : "rAma saMskRRita — bangla hobe"}
       />
       <p className="tools__hint" style={{ margin: 0 }}>
         বাংলায়
       </p>
       <output aria-live="polite" style={{ fontSize: "1.3rem", lineHeight: 1.7 }}>
-        {transliterate(roman) || "…"}
+        {bengali || "…"}
       </output>
-      <button type="button" className="btn btn--quiet btn--small" onClick={() => navigator.clipboard?.writeText(transliterate(roman))}>
+      <button type="button" className="btn btn--quiet btn--small" onClick={() => navigator.clipboard?.writeText(bengali)}>
+        কপি করুন
+      </button>
+    </div>
+  );
+}
+
+export function RomanizerTool() {
+  const [bengali, setBengali] = useState("আমি বাংলা লিখি");
+  return (
+    <div style={panel}>
+      <label htmlFor="bengali-roman" style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 600 }}>
+        <Type size={16} /> বাংলা লিখুন
+      </label>
+      <textarea
+        id="bengali-roman"
+        className="textarea"
+        rows={4}
+        value={bengali}
+        onChange={(event) => setBengali(event.target.value)}
+      />
+      <p className="tools__hint" style={{ margin: 0 }}>
+        রোমানে
+      </p>
+      <output aria-live="polite" style={{ fontSize: "1.3rem", lineHeight: 1.7 }}>
+        {toBanglish(bengali) || "…"}
+      </output>
+      <button type="button" className="btn btn--quiet btn--small" onClick={() => navigator.clipboard?.writeText(toBanglish(bengali))}>
         কপি করুন
       </button>
     </div>

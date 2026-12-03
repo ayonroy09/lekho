@@ -74,6 +74,20 @@ describe("text analysis", () => {
     expect(result.text).toContain("বাংলাদেশ সরকার");
   });
 
+  it("sends a punctuation-dense Latin glyph layer to OCR instead of repairing it", () => {
+    const soup =
+      "xk?Q w!e+rt {as}df P!q. zz,;--@@ yy?+bb p{l!la. qq.,.N! xk?Q w!e+rt {as}df P!q. zz,;--@@ yy?+bb";
+    const result = analyzeText(soup);
+    expect(result.quality).toBe("garbled");
+    expect(result.text).toBe("");
+  });
+
+  it("still treats real English prose as clean text", () => {
+    const english =
+      "The Ministry of Environment, Forest and Climate Change has issued a circular about the Personal Data Sheet. All officers must update their information and send a readable PDF copy, otherwise the application will not be accepted.";
+    expect(analyzeText(english).quality).toBe("clean");
+  });
+
   it("marks pages without a text layer as needing OCR", () => {
     const result = analyzeText("   ");
     expect(result.source).toBe("empty");
