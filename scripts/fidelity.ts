@@ -12,11 +12,22 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import JSZip from "jszip";
+import sharp from "sharp";
 import { createWorker, PSM } from "tesseract.js";
 import type { ExtractedPage } from "../src/lib/conversion/extract";
 import { buildBlocks, type Block } from "../src/lib/conversion/layout";
 import { buildDocx } from "../src/lib/conversion/docx";
-import { PASSES, pageScore, readTables, toLines } from "../src/lib/conversion/ocr";
+import {
+  cropLines,
+  findGapBands,
+  holeLines,
+  mergeLines,
+  PASSES,
+  pageScore,
+  preferMaskedLines,
+  readTables,
+  toLines,
+} from "../src/lib/conversion/ocr";
 import { detectTables } from "../src/lib/conversion/rules";
 
 const args = process.argv.slice(2);
@@ -73,6 +84,63 @@ const worker = await createWorker(["ben", "eng"], 1, {
 await worker.setParameters({ tessedit_pageseg_mode: PSM.AUTO, preserve_interword_spaces: "1" });
 
 /** Cuts a rectangle out of the page at the same scale the browser renders at. */
+/**
+ * Blanks the dotted leaders in a rendered page — a dot is 1–3 px tall where a letter stroke is
+ * taller — so a second pass can read the entries they were glued to. The app does the same on its
+ * canvas in `maskLeaders`; this is the PNG version, for measuring the Word file.
+ */
+async function maskLeaderDots(
+  source: string,
+  target: string,
+  lines: ReturnType<typeof toLines>,
+  renderScale: number,
+): Promise<number> {
+  const { data, info } = await sharp(source).greyscale().raw().toBuffer({ resolveWithObject: true });
+  const pixels = new Uint8Array(data);
+  const width = info.width;
+  const height = info.height;
+  let runs = 0;
+  for (const line of lines) {
+    const top = Math.max(0, Math.round(height - (line.y + line.size) * renderScale) - 2);
+    const bottom = Math.min(height - 1, Math.round(height - line.y * renderScale) + 2);
+    if (bottom - top < 4) continue;
+    const tall: number[] = [];
+    for (let x = 0; x < width; x += 1) {
+      let longest = 0;
+      let current = 0;
+      for (let y = top; y <= bottom; y += 1) {
+        if (pixels[y * width + x] < 160) {
+          current += 1;
+          if (current > longest) longest = current;
+        } else {
+          current = 0;
+        }
+      }
+      tall.push(longest);
+    }
+    for (let start = 0; start < tall.length; ) {
+      if (tall[start] > 3) {
+        start += 1;
+        continue;
+      }
+      let end = start;
+      while (end < tall.length && tall[end] <= 3) end += 1;
+      let dots = 0;
+      for (let x = start; x < end; x += 1) if (tall[x] >= 1) dots += 1;
+      let afterText = false;
+      for (let x = Math.max(0, start - 12); x < start; x += 1) if (tall[x] > 3) afterText = true;
+      if (end - start >= 24 && dots >= 6 && afterText) {
+        for (let x = start; x < end; x += 1) {
+          for (let y = top; y <= bottom; y += 1) pixels[y * width + x] = 255;
+        }
+        runs += 1;
+      }
+      start = end;
+    }
+  }
+  await sharp(Buffer.from(pixels), { raw: { width, height, channels: 1 } }).png().toFile(target);
+  return runs;
+}
 function cropPage(source: string, rect: { x: number; y: number; width: number; height: number }, target: string, page: number): void {
   const script = `
 import pymupdf, sys
@@ -94,6 +162,68 @@ pix.save(out)
     String(dpi),
     String(page),
   ]);
+}
+
+/** The PNG twin of the app's gap re-read: padded, doubled, contrast-boosted, sparse text first. */
+async function readGapBand(
+  source: string,
+  band: { top: number; height: number },
+  renderScale: number,
+  pageHeight: number,
+): Promise<ReturnType<typeof toLines>> {
+  const meta = await sharp(source).metadata();
+  const width = meta.width ?? 0;
+  const height = meta.height ?? 0;
+  const pad = Math.round(14 * renderScale);
+  const top = Math.max(0, Math.round(band.top * renderScale) - pad);
+  const bottom = Math.min(height, Math.round((band.top + band.height) * renderScale) + pad);
+  const cropHeight = bottom - top;
+  if (width <= 0 || cropHeight < 24) return [];
+  const crop = await sharp(source)
+    .extract({ left: 0, top, width, height: cropHeight })
+    .greyscale()
+    // The app's canvas uses contrast(1.9), which is 1.9x − 115 on 0–255 grey.
+    .linear(1.9, -115)
+    .resize({ width: width * 2, height: cropHeight * 2, kernel: "lanczos3" })
+    .png()
+    .toBuffer();
+  const shift = (pageHeight * renderScale - top - cropHeight) / renderScale;
+  let lines: ReturnType<typeof toLines> = [];
+  for (const mode of [11, 6]) {
+    await worker.setParameters({ tessedit_pageseg_mode: mode as unknown as PSM, preserve_interword_spaces: "1" });
+    const { data } = await worker.recognize(crop, {}, { blocks: true });
+    lines = cropLines(data, cropHeight, shift);
+    if (process.env.FIDELITY_DEBUG && lines.length > 0) {
+      console.log(`  band ${band.top.toFixed(0)}+${band.height.toFixed(0)} psm ${mode}: ${JSON.stringify(lines.map((line) => `${line.y.toFixed(1)} ${line.text}`))}`);
+    }
+    if (lines.some((line) => /[\u0980-\u09FF]/.test(line.text))) break;
+  }
+  await worker.setParameters(PASSES[0].options as never);
+  // The app retries a leader-heavy hole on its left column alone; mirror it here.
+  if (!lines.some((line) => /[\u0980-\u09FF]/.test(line.text))) {
+    const narrowWidth = Math.round(width * 0.45);
+    const narrow = await sharp(source)
+      .extract({ left: 0, top, width: narrowWidth, height: cropHeight })
+      .greyscale()
+      .linear(1.9, -115)
+      .resize({ width: narrowWidth * 4, height: cropHeight * 2, kernel: "lanczos3" })
+      .png()
+      .toBuffer();
+    for (const mode of [7, 6]) {
+      await worker.setParameters({ tessedit_pageseg_mode: mode as unknown as PSM, preserve_interword_spaces: "1" });
+      const { data } = await worker.recognize(narrow, {}, { blocks: true });
+      const read = cropLines(data, cropHeight, shift).map((line) => ({ ...line, x0: line.x0 / 2, x1: line.x1 / 2 }));
+      if (process.env.FIDELITY_DEBUG && read.length > 0) {
+        console.log(`  band ${band.top.toFixed(0)}+${band.height.toFixed(0)} left psm ${mode}: ${JSON.stringify(read.map((line) => `${line.y.toFixed(1)} ${line.text}`))}`);
+      }
+      if (read.some((line) => /[\u0980-\u09FF]/.test(line.text))) {
+        lines = read;
+        break;
+      }
+    }
+    await worker.setParameters(PASSES[0].options as never);
+  }
+  return lines;
 }
 
 const extracted: ExtractedPage[] = [];
@@ -118,7 +248,31 @@ for (let index = 0; index < pages.length; index += 1) {
   if (!data) throw new Error(`page ${index + 1} produced no reading`);
   await worker.setParameters(PASSES[0].options as never);
   const gray = new Uint8Array(readFileSync(page.gray));
-  const lines = toLines(data, page.height);
+  let lines = toLines(data, page.height);
+  const gridFile = join(workDir, `masked-${index + 1}.png`);
+  if ((await maskLeaderDots(page.png, gridFile, lines, scale)) > 0) {
+    await worker.setParameters(PASSES[1].options as never);
+    const { data: reread } = await worker.recognize(gridFile, {}, { blocks: true });
+    await worker.setParameters(PASSES[0].options as never);
+    lines = preferMaskedLines(lines, toLines(reread, page.height));
+  }
+  // The same hole-filling the app does after the masked pass: a numbered hole has a known size.
+  const recovered: ReturnType<typeof toLines> = [];
+  for (const band of findGapBands(lines, page.pageHeight)) {
+    const read = await readGapBand(page.png, band, scale, page.pageHeight);
+    const got = holeLines(band, read);
+    if (process.env.FIDELITY_DEBUG) {
+      console.log(`  hole ${band.top.toFixed(0)} -> ${JSON.stringify(got.map((line) => `${line.y.toFixed(1)} ${line.text}`))}`);
+    }
+    recovered.push(...got);
+  }
+  if (recovered.length > 0) {
+    const merged = mergeLines(lines, recovered);
+    if (merged.length !== lines.length) {
+      console.log(`page ${index + 1}: filled ${merged.length - lines.length} hole(s)`);
+      lines = merged;
+    }
+  }
   const grids = detectTables({ data: gray, width: page.width, height: page.height }, dpi / 72);
   const tables = await readTables(grids, data, async (rect) => {
     // Sparse text over the crop: the cell contents instead of a page-shaped guess.
@@ -131,6 +285,9 @@ for (let index = 0; index < pages.length; index += 1) {
     await worker.setParameters(PASSES[0].options as never);
     return { data, x: rect.x, y: rect.y, pending: Promise.resolve(crop.data) };
   });
+  if (process.env.FIDELITY_DEBUG) {
+    console.log(`page ${index + 1} lines: ${JSON.stringify(lines.map((line) => `${line.y.toFixed(1)}@${line.size.toFixed(1)} ${line.text}`))}`);
+  }
   const text = lines.map((line) => line.text).join("\n");
   extracted.push({
     number: index + 1,
@@ -155,6 +312,15 @@ for (let index = 0; index < pages.length; index += 1) {
 await worker.terminate();
 
 const blocksByPage: Block[][] = extracted.map((page) => buildBlocks(page).blocks);
+if (process.env.FIDELITY_DEBUG) {
+  blocksByPage.forEach((blocks, index) => {
+    for (const block of blocks) {
+      if ((block.kind === "paragraph" || block.kind === "heading") && /২৫|২৬/.test(block.text)) {
+        console.log(`block page ${index + 1}: ${block.kind} ${block.size} ${JSON.stringify(block.text)}`);
+      }
+    }
+  });
+}
 const { buffer, paragraphs, tables } = await buildDocx({
   filename: "converted.docx",
   pages: extracted,

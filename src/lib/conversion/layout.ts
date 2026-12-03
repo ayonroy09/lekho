@@ -56,6 +56,45 @@ function compatibleRow(first: TextLine, next: TextLine): boolean {
   return first.cells.every((cell, index) => Math.abs(cell.x0 - next.cells[index].x0) <= 20);
 }
 
+/** Letters only, so a duplicate that picked up a stray dot or a leader still compares equal. */
+function lettersOf(text: string): string {
+  // A Bengali line with a stray Latin leader crumb ("whole", "eees") is still the same printed line,
+  // so compare the Bengali letters when there are enough of them to identify the line.
+  const bengali = text.match(/[\u0980-\u09FF]/g);
+  if (bengali && bengali.length >= 6) return bengali.join("").toLowerCase();
+  return text.replace(/[^\u0980-\u09FFa-zA-Z]/g, "").toLowerCase();
+}
+
+/**
+ * Whether two lines are the same printed line read twice. Faint print makes the second read differ by
+ * a letter or a trailing mark, so the comparison is on the opening run of letters, not the whole text.
+ */
+function sameRead(first: TextLine, second: TextLine): boolean {
+  if (Math.abs(first.y - second.y) > Math.max(first.size, second.size) * 3) return false;
+  const left = lettersOf(first.text);
+  const right = lettersOf(second.text);
+  if (left.length < 12 || right.length < 12) return false;
+  if (left === right) return true;
+  if (Math.min(left.length, right.length) / Math.max(left.length, right.length) < 0.9) return false;
+  // Faint print costs a letter here and there ("হালনাগাদ" for "হালমাগাদ"), so two reads of one line
+  // are compared by how few edits separate them rather than by an exact match.
+  return editsWithin(left, right, 4);
+}
+
+/** Whether two strings are at most `limit` single-character insertions, deletions or swaps apart. */
+function editsWithin(first: string, second: string, limit: number): boolean {
+  let previous = Array.from({ length: second.length + 1 }, (_, index) => index);
+  for (let row = 1; row <= first.length; row += 1) {
+    const current = [row];
+    for (let column = 1; column <= second.length; column += 1) {
+      const swap = first[row - 1] === second[column - 1] ? 0 : 1;
+      current[column] = Math.min(previous[column] + 1, current[column - 1] + 1, previous[column - 1] + swap);
+    }
+    previous = current;
+  }
+  return previous[second.length] <= limit;
+}
+
 /** Turns a table found by its printed rules into a block, keeping merged cells merged. */
 export function drawnTableBlock(table: DetectedTable, size: number): TableBlock {
   const rows = Array.from({ length: table.rows }, () => Array.from({ length: table.cols }, () => ""));
@@ -123,6 +162,7 @@ export function buildBlocks(page: ExtractedPage): { blocks: Block[]; tables: num
   }
 
   let paragraph: ParagraphBlock | null = null;
+  let previousKept: TextLine | null = null;
   const flush = () => {
     if (paragraph) blocks.push(paragraph);
     paragraph = null;
@@ -160,6 +200,10 @@ export function buildBlocks(page: ExtractedPage): { blocks: Block[]; tables: num
     const line = lines[index];
     if (insideBand(line)) continue;
     if (line.text.trim().length === 0) continue;
+    // Two passes over one page can print the same line twice: the second read sits on the first.
+    // Keeping only the first is what stops the Word file repeating an entry.
+    if (previousKept && sameRead(previousKept, line)) continue;
+    previousKept = line;
 
     const ratio = line.size / body;
     const headingLevel: 1 | 2 | null =

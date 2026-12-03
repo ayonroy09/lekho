@@ -2,6 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import JSZip from "jszip";
 import { convertPdf } from "@/lib/conversion";
+import { buildBlocks } from "@/lib/conversion/layout";
+import type { TextLine } from "@/lib/conversion/extract";
 import { ocrAssetPath } from "@/lib/conversion/ocr";
 import { repairOcrText } from "@/lib/conversion/ocr-repair";
 
@@ -119,5 +121,44 @@ describe("OCR repair on a scanned ministry circular", () => {
     expect(fixed).toContain("ইনস্ট্রাক্টর");
     expect(fixed).toContain("হিসাব রক্ষণ");
     expect(fixed).toContain("PDS-এর কপি");
+  });
+});
+
+describe("a second reading of the same printed line", () => {
+  const line = (text: string, y: number): TextLine => ({
+    spans: [{ text, x: 50, width: 400, y, size: 8.6, bold: false }],
+    cells: [{ text, x0: 50, x1: 450 }],
+    text,
+    x0: 50,
+    x1: 450,
+    y,
+    size: 8.6,
+    bold: false,
+    align: "justify",
+  });
+
+  it("is dropped even when one reading collected a Latin leader crumb", () => {
+    const page = {
+      number: 1,
+      width: 595,
+      height: 842,
+      lines: [
+        line("মহাখালী, ঢাকা-১২১২", 700),
+        line("মহাখালী, ঢাকা-১২১২ whole", 694),
+        line("নিরীক্ষা ও হিসাবরক্ষণ কর্মকর্তা, বিভাগীয় হিসাব নিয়ন্ত্রকের কার্যালয়", 686),
+      ],
+      text: "",
+      source: "ocr" as const,
+      quality: "clean" as const,
+      chars: 0,
+      words: 0,
+      left: 56,
+      right: 539,
+      confidence: 80,
+      tables: [],
+    };
+    const { blocks } = buildBlocks(page as never);
+    const paragraphs = blocks.filter((block) => block.kind === "paragraph").map((block) => block.text);
+    expect(paragraphs.filter((text) => text.includes("মহাখালী, ঢাকা-১২১২"))).toEqual(["মহাখালী, ঢাকা-১২১২"]);
   });
 });

@@ -167,4 +167,36 @@ describe("dotted leaders", () => {
     const line = "পাঠানো হচ্ছে না। ১-২ দিনের মধ্যে জানানো হবে।";
     expect(stripLeaders(line)).toBe(line);
   });
+
+  it("drops a leader re-read as repeated or dash-numbered crumbs", () => {
+    expect(stripLeaders("২৫. কো-অর্ডিনেটর, 22-22-22 eee ee eee eee tee eee nee eee eees;")).toBe("২৫. কো-অর্ডিনেটর,");
+    expect(stripLeaders("২৬. নার্সিং সুপারভাইজার, ১১১১০ ১এএ৬ তত তত তত তত তত তত")).toBe("২৬. নার্সিং সুপারভাইজার,");
+    expect(stripLeaders("২৭. প্রশাসনিক কর্মকর্তা, নার্সিং ও মিডওয়াইফারি অধিদপ্তর, ঢাকা; +")).toBe(
+      "২৭. প্রশাসনিক কর্মকর্তা, নার্সিং ও মিডওয়াইফারি অধিদপ্তর, ঢাকা;",
+    );
+  });
+
+  it("collapses a doubled separator after an entry number", () => {
+    expect(stripLeaders("২৩. . জেলা পাবলিক হেলথ নার্স, সিভিল সার্জন অফিস")).toBe(
+      "২৩. জেলা পাবলিক হেলথ নার্স, সিভিল সার্জন অফিস",
+    );
+  });
+
+  it("drops a leader read as Bengali glyphs and digits behind the last word", () => {
+    expect(stripLeaders("১১. সিভিল সার্জন, 2222-222 - ত তত ততততত তত তত eee eee ete")).toBe(
+      "১১. সিভিল সার্জন,",
+    );
+    expect(stripLeaders("১১. সিভিল সার্জন, 2222-222 - ত তত ততততততত তত তত eee eee ete eect e ane eee ee eens eee!")).toBe(
+      "১১. সিভিল সার্জন,",
+    );
+  });
+
+  it("keeps a repeated real word", () => {
+    expect(stripLeaders("না না না")).toBe("না না না");
+  });
+
+  it("keeps a real English word at the end of a Bengali line", () => {
+    expect(stripLeaders("সকল তথ্য স্পষ্ট ও পাঠযোগ্য PDF আকারে")).toBe("সকল তথ্য স্পষ্ট ও পাঠযোগ্য PDF আকারে");
+    expect(stripLeaders("পত্রটি ওয়েবসাইটে প্রকাশের জন্য অনুরোধসহ)।")).toBe("পত্রটি ওয়েবসাইটে প্রকাশের জন্য অনুরোধসহ)।");
+  });
 });

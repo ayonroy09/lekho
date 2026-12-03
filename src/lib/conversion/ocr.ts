@@ -171,6 +171,26 @@ export async function ocrPages(
           }
         }
       }
+      if (best) {
+        // Printed leaders ("মেডিকেল অফিসার, ----------------") are the one thing every pass trips
+        // on. Re-read the page with the dots blanked and keep the lines that reading recovers.
+        const masked = maskLeaders(canvas, best.lines);
+        if (masked) {
+          await worker.setParameters(PASSES[1].options);
+          const reread = await worker.recognize(masked, {}, { blocks: true });
+          await worker.setParameters(PASSES[0].options);
+          masked.width = 0;
+          masked.height = 0;
+          const lines = preferMaskedLines(best.lines, toLines(reread.data, canvas.height));
+          if (lines !== best.lines) {
+            best = {
+              ...best,
+              lines,
+              text: repairOcrText(normalizeUnicodeText(lines.map((line) => line.text).join("\n"))),
+            };
+          }
+        }
+      }
       if (best && needsLowerBand(best.lines, canvas.height / RENDER_SCALE)) {
         const extra = await readLowerBand(canvas, best.lines, worker);
         if (extra.length > 0) {
@@ -187,11 +207,13 @@ export async function ocrPages(
       }
       if (best) {
         // Whole entries go missing where faint print sits between the lines a pass did read.
-        // Re-read those holes and keep the numbered entries they contain.
+        // Re-read those holes. When the entries above and below are numbered, the hole has a known
+        // size and a known set of numbers, so the entries it holds can be put back in their slots.
         const recovered: TextLine[] = [];
-        for (const band of findGapBands(best.lines, canvas.height / RENDER_SCALE)) {
-          const lines = await readGapBand(canvas, band, worker);
-          recovered.push(...lines.filter((line) => LIST_ENTRY.test(line.text)));
+        const pageHeight = canvas.height / RENDER_SCALE;
+        for (const band of findGapBands(best.lines, pageHeight)) {
+          const read = await readGapBand(canvas, band, worker);
+          recovered.push(...holeLines(band, read));
         }
         if (recovered.length > 0) {
           const lines = mergeLines(
@@ -241,6 +263,204 @@ export async function ocrPages(
   return results;
 }
 
+const LEADER_INK = 160;
+
+/** Bengali letters stand in for "real text" when a mixed Bengali/Latin line has to be judged. */
+function bengaliLetters(text: string): number {
+  return (text.match(/[\u0980-\u09FF]/g) ?? []).length;
+}
+
+/** A line where Latin glyph fragments sit inside Bengali print: the pass lost the entry. */
+function looksBroken(text: string): boolean {
+  const latin = (text.match(/[A-Za-z]{2,}/g) ?? []).length;
+  return latin >= 2 || (latin >= 1 && bengaliLetters(text) < 14);
+}
+
+/** The list number a line starts with, in ASCII digits, so ১২ and "12" compare equal. */
+function entryNumber(text: string): string | null {
+  // A scan often prints the list's separator as a comma: "২১, অধ্যক্ষ…".
+  const match = /^\s*([০-৯0-9]{1,2})\s*[।.),]\s*\S/.exec(text);
+  return match ? match[1].replace(/[০-৯]/g, (digit) => String("০১২৩৪৫৬৭৮৯".indexOf(digit))) : null;
+}
+
+/** A line's text without its list number, so two readings of one entry compare equal. */
+function lineBody(text: string): string {
+  return text.replace(/^\s*[০-৯0-9]{1,2}\s*[।.)]?\s+/, "").replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Dotted leaders are printed in the same ink as the text, so no threshold separates them. A dot is
+ * only 1–3 pixels tall where a letter stroke is taller, so a run of columns holding nothing taller
+ * than that, 24 px or longer and starting right after text, is a leader. Blanking those columns
+ * leaves the entry behind them readable on its own.
+ */
+function maskLeaders(canvas: HTMLCanvasElement, lines: TextLine[]): HTMLCanvasElement | null {
+  const masked = document.createElement("canvas");
+  masked.width = canvas.width;
+  masked.height = canvas.height;
+  const context = masked.getContext("2d", { willReadFrequently: true });
+  if (!context) return null;
+  context.drawImage(canvas, 0, 0);
+  const image = context.getImageData(0, 0, masked.width, masked.height);
+  const { data, width, height } = image;
+  let runs = 0;
+  for (const line of lines) {
+    const top = Math.max(0, Math.round(height - (line.y + line.size) * RENDER_SCALE) - 2);
+    const bottom = Math.min(height - 1, Math.round(height - line.y * RENDER_SCALE) + 2);
+    if (bottom - top < 4) continue;
+    const tall: number[] = [];
+    for (let x = 0; x < width; x += 1) {
+      let longest = 0;
+      let current = 0;
+      for (let y = top; y <= bottom; y += 1) {
+        if (data[(y * width + x) * 4] < LEADER_INK) {
+          current += 1;
+          if (current > longest) longest = current;
+        } else {
+          current = 0;
+        }
+      }
+      tall.push(longest);
+    }
+    for (let start = 0; start < tall.length; ) {
+      if (tall[start] > 3) {
+        start += 1;
+        continue;
+      }
+      let end = start;
+      while (end < tall.length && tall[end] <= 3) end += 1;
+      let dots = 0;
+      for (let x = start; x < end; x += 1) if (tall[x] >= 1) dots += 1;
+      let afterText = false;
+      for (let x = Math.max(0, start - 12); x < start; x += 1) if (tall[x] > 3) afterText = true;
+      if (end - start >= 24 && dots >= 6 && afterText) {
+        for (let x = start; x < end; x += 1) {
+          for (let y = top; y <= bottom; y += 1) {
+            const at = (y * width + x) * 4;
+            data[at] = 255;
+            data[at + 1] = 255;
+            data[at + 2] = 255;
+          }
+        }
+        runs += 1;
+      }
+      start = end;
+    }
+  }
+  masked.width = 0;
+  masked.height = 0;
+  if (runs === 0) return null;
+  context.putImageData(image, 0, 0);
+  return masked;
+}
+
+/**
+ * Reads the page again with its leaders blanked and keeps whatever that reading gets right: a
+ * broken line is replaced by the masked reading at the same height when that one has more Bengali
+ * text, and entries the leaders swallowed whole are added back.
+ */
+export function preferMaskedLines(base: TextLine[], masked: TextLine[]): TextLine[] {
+  if (masked.length === 0 || base.length === 0) return base;
+  const out = [...base];
+  // On a list page nearly every entry ends with ";" or "।"; an entry that stops mid-word was cut
+  // short by its leader even when no Latin letters leaked into it.
+  const punctuated = base.filter((line) => /[;।:.]\s*$/.test(line.text)).length * 2 >= base.length;
+  // An entry the first pass read cleanly keeps its number: a masked line carrying that number is
+  // that entry, so handing the same text to its neighbour would print the entry twice.
+  const settled = new Set<string>();
+  for (const line of base) {
+    const number = entryNumber(line.text);
+    if (number !== null && !looksBroken(line.text) && /[;।.]\s*$/.test(line.text)) settled.add(number);
+  }
+  // A clean line whose number the first pass lost still owns its text; a masked copy of it is the
+  // same printed entry and must not be pasted onto the fragment beside it.
+  const printed = base
+    .filter((line) => !looksBroken(line.text) && /[;।.]\s*$/.test(line.text))
+    .map((line) => lineBody(line.text));
+  const alreadyPrinted = (text: string) => {
+    const body = lineBody(text);
+    return body.length >= 12 && printed.some((seen) => seen === body || seen.startsWith(`${body} `));
+  };
+  // One masked reading belongs to exactly one first-pass line: pair closest first, and never across
+  // an entry number, so a broken line cannot take the entry printed just above or below it.
+  const pairs: { at: number; index: number; gap: number }[] = [];
+  out.forEach((line, at) => {
+    const endsClean = /[;।.]\s*$/.test(line.text);
+    if (!looksBroken(line.text) && !(punctuated && !endsClean)) return;
+    const number = entryNumber(line.text);
+    masked.forEach((reading, index) => {
+      const gap = Math.abs(reading.y - line.y);
+      if (gap > Math.max(9, line.size * 1.8)) return;
+      const reads = entryNumber(reading.text);
+      if (number !== null && reads !== null && reads !== number) return;
+      if (reads !== null && settled.has(reads)) return;
+      if (alreadyPrinted(reading.text)) return;
+      pairs.push({ at, index, gap });
+    });
+  });
+  pairs.sort((left, right) => left.gap - right.gap);
+  const done = new Set<number>();
+  const claimed = new Set<number>();
+  for (const { at, index } of pairs) {
+    if (done.has(at) || claimed.has(index)) continue;
+    const line = base[at];
+    const reading = masked[index];
+    const endsClean = /[;।.]\s*$/.test(line.text);
+    const longer = bengaliLetters(reading.text) > bengaliLetters(line.text) + 3;
+    const completed = !endsClean && /[;।.]\s*$/.test(reading.text) && bengaliLetters(reading.text) >= bengaliLetters(line.text) - 2;
+    // ", খন" — a leader's first dots read as a short stray word after the last comma.
+    const junkTail = !endsClean && /,\s*\S{1,3}\s*$/u.test(line.text) && !/,\s*\S{1,3}\s*$/u.test(reading.text);
+    if (!longer && !completed && !junkTail) continue;
+    done.add(at);
+    claimed.add(index);
+    out[at] = { ...line, text: repairOcrText(reading.text), cells: [] };
+  }
+  // Whole entries the leaders swallowed: a numbered masked line that no first-pass line sits on.
+  masked.forEach((reading, index) => {
+    if (claimed.has(index) || !LIST_ENTRY.test(reading.text)) return;
+    if (base.some((line) => Math.abs(line.y - reading.y) <= Math.max(9, reading.size * 1.4))) return;
+    const number = entryNumber(reading.text);
+    if (number !== null && settled.has(number)) return;
+    out.push({ ...reading, text: repairOcrText(reading.text), cells: [] });
+  });
+  // On a Bengali page, a narrow line with no Bengali and no digits is what is left of a dotted
+  // leader the mask could not reach ("ys Pee roy"). It is not a line of the document.
+  const bengaliLines = base.filter((line) => bengaliLetters(line.text) > 0).length;
+  const bengaliPage = bengaliLines > 0 && bengaliLines * 2 >= base.length;
+  const leaderJunk = (line: TextLine) =>
+    bengaliPage &&
+    bengaliLetters(line.text) === 0 &&
+    !/[0-9০-৯]/.test(line.text) &&
+    line.text.trim().split(/\s+/).length <= 4 &&
+    line.x1 - line.x0 < 60;
+  const kept = out.filter((line) => !leaderJunk(line));
+  // One printed entry, read twice at nearly the same place: keep the better reading only. Entries
+  // in different columns have no side-by-side overlap and stay separate.
+  const survivors: TextLine[] = [];
+  for (const line of kept.sort((left, right) => right.y - left.y)) {
+    const number = entryNumber(line.text);
+    const twin = number === null ? -1 : survivors.findIndex((other) => {
+      if (entryNumber(other.text) !== number) return false;
+      if (Math.abs(other.y - line.y) > Math.max(18, line.size * 2.4)) return false;
+      const overlap = Math.min(other.x1, line.x1) - Math.max(other.x0, line.x0);
+      return overlap >= Math.min(other.x1 - other.x0, line.x1 - line.x0) * 0.5;
+    });
+    if (twin < 0) survivors.push(line);
+    else survivors[twin] = better(survivors[twin], line);
+  }
+  if (survivors.length === base.length && survivors.every((line) => base.includes(line))) return base;
+  return survivors;
+}
+
+/** The better of two readings of one entry: it ends where the entry ends, then carries less Latin. */
+function better(a: TextLine, b: TextLine): TextLine {
+  const score = (line: TextLine) =>
+    (/[;।.]\s*$/.test(line.text) ? 1000 : 0) +
+    bengaliLetters(line.text) -
+    (line.text.match(/[A-Za-z]{2,}/g) ?? []).length * 40;
+  return score(b) > score(a) ? b : a;
+}
+
 /**
  * True when the last read line sits far above the page's bottom edge, the signature of an OCR pass
  * that gave up on faint print (page two of a memo often fades halfway down).
@@ -274,7 +494,10 @@ export function mergeLines(first: TextLine[], extra: TextLine[]): TextLine[] {
  * overlap keeps two neighbouring table cells from collapsing into one.
  */
 function samePlace(left: TextLine, right: TextLine): boolean {
-  const tolerance = Math.max(3, Math.max(left.size || 10, right.size || 10) * 0.7);
+  // Line spacing on these documents is at least a full font size, so a third of the size is
+  // enough to say "same line"; using a wider fraction let a recovered entry collapse into its
+  // neighbour whenever a crop had reported an inflated font size.
+  const tolerance = Math.max(3, Math.min(5, Math.max(left.size || 10, right.size || 10) * 0.3));
   if (Math.abs(left.y - right.y) > tolerance) return false;
   const overlap = Math.min(left.x1, right.x1) - Math.max(left.x0, right.x0);
   const narrower = Math.min(left.x1 - left.x0, right.x1 - right.x0);
@@ -311,12 +534,115 @@ async function readLowerBand(
 /** One numbered entry of a government distribution list, e.g. "১২. সহকারী পরিচালক…". */
 export const LIST_ENTRY = /^\s*[০-৯0-9]{1,2}\s*[।.)]\s*\S/;
 
+const BENGALI_DIGITS = "০১২৩৪৫৬৭৮৯";
+
+export function toBengaliDigits(value: number): string {
+  return [...String(value)].map((character) => BENGALI_DIGITS[Number(character)]).join("");
+}
+
+/** "২৫" → "25", so a printed number and the number the list requires compare as digits. */
+export function bengaliToAscii(digits: string): string {
+  return [...digits].map((character) => String(Math.max(0, BENGALI_DIGITS.indexOf(character)))).join("");
+}
+
+/**
+ * The numbers a numbered list skips between two entries a pass did read: "১০." then "১২." means the
+ * hole holds entry ১১. More than four missing entries is a different list, not a hole, so it is left
+ * alone rather than filled with guesses.
+ */
+export function missingEntryNumbers(above: string, below: string): string[] {
+  const first = entryNumber(above);
+  const last = entryNumber(below);
+  if (first === null || last === null) return [];
+  const missing = Number(last) - Number(first) - 1;
+  if (missing <= 0 || missing > 4) return [];
+  return Array.from({ length: missing }, (_, index) => toBengaliDigits(Number(first) + index + 1));
+}
+
+/**
+ * Gives a recovered line the number the list requires. A crop reads "১৬." for entry ২৬ often enough
+ * that the printed number cannot be trusted; the position between two known entries can.
+ */
+export function renumberEntry(line: TextLine, number: string): TextLine {
+  const body = line.text.replace(/^\s*[০-৯0-9]{1,2}\s*[।.),]\s*/, "").trim();
+  return { ...line, text: `${number}. ${body}` };
+}
+
+/**
+ * The entries a hole's re-read actually proves it holds. A crop sees the ends of its neighbours, so
+ * only a line whose own position falls between them counts; a line with a handful of letters is a
+ * fragment of a leader, not an entry. A numbered hole must yield exactly the entries it is missing —
+ * one line for a two-entry hole could be either, so nothing is guessed.
+ */
+export function holeLines(band: GapBand, read: TextLine[]): TextLine[] {
+  const expected = missingEntryNumbers(band.above.text, band.below.text);
+  // A hole sits between two entries of one list, so its lines take their size from those entries.
+  // A crop drawn at four times the page can report a double-height box, which would turn the entry
+  // into a heading and join it to its neighbour in the Word file.
+  const listSize = Math.max(7, Math.min(band.above.size, band.below.size));
+  // A crop run in sparse mode sometimes chains two printed entries into one line; the next entry's
+  // number inside the text is where the paper broke the line.
+  const split: TextLine[] = [];
+  for (const line of read) {
+    if (!LIST_ENTRY.test(line.text)) {
+      split.push(line);
+      continue;
+    }
+    // The break is at a space, never inside a number: "১৬." must not split into "১" and "৬.".
+    const parts = line.text.split(/\s+(?=[০-৯0-9]{1,2}\s*[।.),]\s+\S)/g).filter((part) => part.trim().length > 0);
+    parts.forEach((part, at) => split.push({ ...line, text: part.trim(), y: line.y - at * (line.size || 10) }));
+  }
+  // A crop that starts on the hole's top edge often prints the first missing entry just above the
+  // strictly-inside zone, so numbered matching looks one line either side of the hole.
+  const near = split.filter(
+    (line) =>
+      line.y > band.below.y - line.size * 0.5 &&
+      line.y < band.above.y + line.size * 1.5 &&
+      bengaliLetters(line.text) >= 8,
+  );
+  const inside = near.filter(
+    (line) => line.y > band.below.y + line.size * 0.5 && line.y < band.above.y - line.size * 0.5,
+  );
+  if (expected.length === 0) {
+    return inside.filter((line) => LIST_ENTRY.test(line.text)).map((line) => ({ ...line, size: listSize }));
+  }
+  const placed: TextLine[] = [];
+  const left = [...near].sort((first, second) => second.y - first.y);
+  // A readable printed number is the strongest evidence: the crop may print ১৬ for ১১, but when it
+  // does get ২৫ right, the line belongs in slot ২৫ whatever else the crop failed to read.
+  for (const number of expected) {
+    const match = left.find((line) => entryNumber(line.text) === String(Number(bengaliToAscii(number))));
+    if (match) {
+      placed.push(renumberEntry(match, number));
+      left.splice(left.indexOf(match), 1);
+    }
+  }
+  // Nothing numbered recognisably: trust position only when the crop produced exactly as many
+  // entries as the hole is missing, so no line can land in the wrong slot.
+  if (placed.length === 0 && inside.length === expected.length) {
+    return [...inside]
+      .sort((first, second) => second.y - first.y)
+      .map((line, at) => ({ ...renumberEntry(line, expected[at]), size: listSize }));
+  }
+  return placed
+    .map((line) => ({ ...line, size: listSize }))
+    .sort((first, second) => second.y - first.y);
+}
+
+export type GapBand = {
+  top: number;
+  height: number;
+  /** The entry above the hole and the entry below it, whose numbers say what the hole must hold. */
+  above: TextLine;
+  below: TextLine;
+};
+
 /**
  * Finds the holes in a column of printed text: places where line spacing is much wider than the
  * page's usual spacing, which is where a full-page pass dropped one or more short list entries.
  * Returns crops in page points measured from the top, ready to hand to a canvas.
  */
-export function findGapBands(lines: TextLine[], pageHeight: number): Array<{ top: number; height: number }> {
+export function findGapBands(lines: TextLine[], pageHeight: number): GapBand[] {
   if (lines.length < 3 || pageHeight <= 0) return [];
   const ordered = [...lines].sort((left, right) => right.y - left.y);
   const steps = ordered
@@ -326,16 +652,17 @@ export function findGapBands(lines: TextLine[], pageHeight: number): Array<{ top
     .sort((left, right) => left - right);
   if (steps.length === 0) return [];
   const spacing = steps[Math.floor(steps.length / 2)];
-  const bands: Array<{ top: number; height: number }> = [];
+  const bands: GapBand[] = [];
   for (let index = 1; index < ordered.length; index += 1) {
     const upper = ordered[index - 1];
     const lower = ordered[index];
     const step = upper.y - lower.y;
-    if (step < spacing * 1.7 || step > pageHeight * 0.3) continue;
+    const listGap = missingEntryNumbers(upper.text, lower.text).length > 0 && step > spacing * 1.2;
+    if ((step < spacing * 1.7 && !listGap) || step > pageHeight * 0.3) continue;
     const from = lower.y + (lower.size || 10) * 1.2;
     const to = upper.y - (upper.size || 10) * 0.2;
     if (to - from < spacing * 0.5) continue;
-    bands.push({ top: pageHeight - to, height: to - from });
+    bands.push({ top: pageHeight - to, height: to - from, above: upper, below: lower });
   }
   return bands;
 }
@@ -344,14 +671,30 @@ export function findGapBands(lines: TextLine[], pageHeight: number): Array<{ top
  * Reads one gap from a cropped, contrast-boosted and doubled copy of the page. Faint 8–9pt print
  * between dotted leaders only becomes readable at that size.
  */
+/**
+ * Lines read from a crop that was drawn at twice the page's resolution again, so their boxes are
+ * twice as large; this puts them back on the page's own scale and into page points.
+ */
+export function cropLines(data: unknown, cropPixelsTall: number, shift: number): TextLine[] {
+  return toLines(data, cropPixelsTall * 2).map((line) => ({
+    ...line,
+    y: shift + line.y / 2,
+    size: Math.max(7, line.size / 2),
+  }));
+}
+
 async function readGapBand(
   canvas: HTMLCanvasElement,
-  band: { top: number; height: number },
+  band: GapBand,
   worker: OcrWorker,
 ): Promise<TextLine[]> {
   const scale = RENDER_SCALE;
-  const top = Math.max(0, Math.round(band.top * scale) - 4);
-  const height = Math.min(canvas.height - top, Math.round(band.height * scale) + 8);
+  // A crop cut exactly to the hole leaves Tesseract without ascenders or descenders to work from,
+  // and it reads nothing. Half a line of the entries above and below is the context it needs.
+  const pad = Math.round(14 * scale);
+  const top = Math.max(0, Math.round(band.top * scale) - pad);
+  const bottom = Math.min(canvas.height, Math.round((band.top + band.height) * scale) + pad);
+  const height = bottom - top;
   if (height < 24) return [];
   const crop = document.createElement("canvas");
   crop.width = canvas.width * 2;
@@ -360,13 +703,49 @@ async function readGapBand(
   if (!context) return [];
   context.filter = "grayscale(1) contrast(1.9)";
   context.drawImage(canvas, 0, top, canvas.width, height, 0, 0, crop.width, crop.height);
-  await worker.setParameters({ tessedit_pageseg_mode: 6 as never, preserve_interword_spaces: "1" });
-  const { data } = await worker.recognize(crop, {}, { blocks: true });
-  await worker.setParameters(PASSES[0].options);
   const shift = (canvas.height - top - height) / scale;
+  // Sparse text keeps a short entry and its printed number as one line instead of letting layout
+  // analysis merge it into the entry above; dense mode is the fallback when it finds nothing.
+  const reads: Array<{ mode: number; lines: TextLine[] }> = [];
+  for (const mode of [11, 6]) {
+    await worker.setParameters({ tessedit_pageseg_mode: mode as never, preserve_interword_spaces: "1" });
+    const { data } = await worker.recognize(crop, {}, { blocks: true });
+    const lines = cropLines(data, height, shift);
+    reads.push({ mode, lines });
+    if (lines.some((line) => /[\u0980-\u09FF]/.test(line.text))) break;
+  }
+  await worker.setParameters(PASSES[0].options);
+  // An entry whose words are followed by a long dotted leader reads as dots across the full width.
+  // Reading the left column alone keeps its words and drops the leader, but only a line that names
+  // one of the hole's missing numbers is trusted; anything else is the neighbour's text.
+  const expected = missingEntryNumbers(band.above.text, band.below.text);
+  if (expected.length > 0 && !reads.some((read) => read.lines.some((line) => /[\u0980-\u09FF]/.test(line.text)))) {
+    const narrow = document.createElement("canvas");
+    narrow.width = Math.round(canvas.width * 0.9);
+    narrow.height = height * 2;
+    const narrowContext = narrow.getContext("2d", { willReadFrequently: true });
+    if (narrowContext) {
+      narrowContext.filter = "grayscale(1) contrast(1.9)";
+      narrowContext.drawImage(canvas, 0, top, Math.round(canvas.width * 0.45), height, 0, 0, narrow.width, narrow.height);
+      for (const mode of [7, 6]) {
+        await worker.setParameters({ tessedit_pageseg_mode: mode as never, preserve_interword_spaces: "1" });
+        const { data } = await worker.recognize(narrow, {}, { blocks: true });
+        const lines = cropLines(data, height, shift)
+          .filter((line) => expected.includes(entryNumber(line.text) ?? ""))
+          .map((line) => ({ ...line, x0: line.x0 / 2, x1: line.x1 / 2 }));
+        if (lines.some((line) => /[\u0980-\u09FF]/.test(line.text))) {
+          reads.push({ mode, lines });
+          break;
+        }
+      }
+      await worker.setParameters(PASSES[0].options);
+      narrow.width = 0;
+      narrow.height = 0;
+    }
+  }
   crop.width = 0;
   crop.height = 0;
-  return toLines(data, height * 2).map((line) => ({ ...line, y: line.y + shift }));
+  return reads[reads.length - 1].lines;
 }
 
 const EMAIL_LINE = /(ই[- ]?মেইল|e-?mail)/i;

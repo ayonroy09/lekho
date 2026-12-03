@@ -1,16 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { joinSpans, type TextLine } from "@/lib/conversion/extract";
 import { analyzeText } from "@/lib/conversion/text";
-import { findGapBands, LIST_ENTRY, mergeLines, needsLowerBand, replaceEmailInLine } from "@/lib/conversion/ocr";
+import { findGapBands, holeLines, LIST_ENTRY, mergeLines, needsLowerBand, preferMaskedLines, replaceEmailInLine } from "@/lib/conversion/ocr";
 
-const line = (text: string, y: number): TextLine => ({
-  spans: [{ text, x: 50, width: 200, y, size: 11, bold: false }],
+const line = (text: string, y: number, size = 11): TextLine => ({
+  spans: [{ text, x: 50, width: 200, y, size, bold: false }],
   cells: [{ text, x0: 50, x1: 250 }],
   text,
   x0: 50,
   x1: 250,
   y,
-  size: 11,
+  size,
   bold: false,
   align: "justify",
 });
@@ -69,6 +69,48 @@ describe("page completeness", () => {
   });
 });
 
+describe("masked leader merge", () => {
+  const entry = (text: string, y: number): TextLine => line(text, y);
+
+  it("prints one copy of an entry that two first-pass fragments sit beside", () => {
+    const merged = preferMaskedLines(
+      [entry("২৪. নার্সিং ইনচার্জ, নার্সিং ইনস্টিটিউট/", 30), entry(". কো-অর্ডিনেটর, --", 21.5)],
+      [entry("২৪. নার্সিং ইনচার্জ, নার্সিং ইনস্টিটিউট/ নার্সিং কলেজ", 34)],
+    );
+    expect(merged.filter((item) => item.text.startsWith("২৪."))).toHaveLength(1);
+  });
+
+  it("never pastes the number of the entry beside it onto a leader fragment", () => {
+    const fragment = { ...entry("ys Pee roy", 228), x0: 65, x1: 73 };
+    const merged = preferMaskedLines(
+      [entry("৯. চীফ একাউন্টস অফিসার, স্বাস্থ্য মন্ত্রণালয়, ঢাকা;", 225), fragment],
+      [entry("৯. চীফ একাউন্টস অফিসার, স্বাস্থ্য মন্ত্রণালয়, ঢাকা;", 225)],
+    );
+    expect(merged.map((item) => item.text)).toEqual(["৯. চীফ একাউন্টস অফিসার, স্বাস্থ্য মন্ত্রণালয়, ঢাকা;"]);
+  });
+
+  it("prints a numbered entry once when the first pass read it twice", () => {
+    const merged = preferMaskedLines(
+      [
+        entry("২৪. নার্সিং Brats ইনচার্জ, নার্সিং ইনস্টিটিউট/ নার্সিং ও মিডওয়াইফারি কলেজ", 30),
+        entry("২৪. নার্সিং ইনস্ট্রাক্টর ইনচার্জ, নার্সিং ইনস্টিটিউট/ নার্সিং ও মিডওয়াইফারি কলেজ,", 34),
+      ],
+      [entry("৭. প্রতিমন্ত্রী মহোদয়ের একান্ত সচিব, স্বাস্থ্য মন্ত্রণালয়, ঢাকা;", 700)],
+    );
+    const entries = merged.filter((item) => item.text.startsWith("২৪."));
+    expect(entries).toHaveLength(1);
+    expect(entries[0].text).toContain("ইনস্ট্রাক্টর");
+  });
+
+  it("puts back a numbered entry that no first-pass line sits on", () => {
+    const merged = preferMaskedLines(
+      [entry("১৩. সহকারী পরিচালক, জেলা সদর হাসপাতাল, ঢাকা;", 100), entry("১৫. মেডিকেল অফিসার, ঢাকা;", 61)],
+      [entry("১৪. উপজেলা স্বাস্থ্য ও পরিবার পরিকল্পনা কর্মকর্তা", 81)],
+    );
+    expect(merged.map((item) => item.text.slice(0, 3))).toEqual(["১৩.", "১৪.", "১৫."]);
+  });
+});
+
 const span = (text: string, x: number, width: number, size = 12) => ({ text, x, width, size, y: 700, bold: false });
 
 describe("joinSpans", () => {
@@ -109,5 +151,68 @@ describe("analyzeText", () => {
     const result = analyzeText(bijoy);
     expect(result.source).toBe("bijoy");
     expect(result.text).toContain("বাংলায়");
+  });
+});
+
+describe("gap holes in a numbered list", () => {
+  const band = (above: TextLine, below: TextLine) => ({
+    top: 200,
+    height: 13,
+    above,
+    below,
+  });
+
+  it("puts a re-read entry into the number the list is missing", () => {
+    const above = line("১০. নিরীক্ষা ও হিসাবরক্ষণ কর্মকর্তা, বিভাগীয় হিসাব নিয়ন্ত্রকের কার্যালয়", 634);
+    const below = line("১২. তত্ত্বাবধায়ক, জেনারেল হাসপাতাল/জেলা সদর হাসপাতাল", 609);
+    // The crop read the entry but its printed number came back as ১৬.
+    const read = [line("১৬. সিভিল সার্জন, সিভিল সার্জন অফিস, ঢাকা", 622)];
+    expect(holeLines(band(above, below), read).map((entry) => entry.text)).toEqual([
+      "১১. সিভিল সার্জন, সিভিল সার্জন অফিস, ঢাকা",
+    ]);
+  });
+
+  it("fills two missing entries from the top of the hole downwards", () => {
+    const above = line("২১, অধ্যক্ষ, নার্সিং কলেজ/ নার্সিং ইনস্টিটিউট", 494);
+    const below = line("২৪. নার্সিং ইনস্ট্রাক্টর ইনচার্জ, নার্সিং ইনস্টিটিউট", 455);
+    const read = [
+      line("২২. সেবা তত্ত্বাবধায়ক/উপসেবা তত্ত্বাবধায়ক,", 481),
+      line("২৩. জেলা পাবলিক হেলথ নার্স, সিভিল সার্জন অফিস,", 468),
+    ];
+    expect(holeLines(band(above, below), read).map((entry) => entry.text)).toEqual([
+      "২২. সেবা তত্ত্বাবধায়ক/উপসেবা তত্ত্বাবধায়ক,",
+      "২৩. জেলা পাবলিক হেলথ নার্স, সিভিল সার্জন অফিস,",
+    ]);
+  });
+
+  it("ignores the ends of the neighbouring entries a padded crop also sees", () => {
+    const above = line("১০. নিরীক্ষা ও হিসাবরক্ষণ কর্মকর্তা, বিভাগীয় হিসাব নিয়ন্ত্রকের কার্যালয়", 634);
+    const below = line("১২. তত্ত্বাবধায়ক, জেনারেল হাসপাতাল/জেলা সদর হাসপাতাল", 609);
+    const read = [
+      line("বিভাগ, ----------------------------------------", 634),
+      line("তত্ত্বাবধায়ক, জেনারেল হাসপাতাল/জেলা সদর হাসপাতাল", 610),
+    ];
+    expect(holeLines(band(above, below), read)).toEqual([]);
+  });
+
+  it("places a line whose printed number names a missing slot, and nothing else", () => {
+    const above = line("২১. অধ্যক্ষ, নার্সিং কলেজ", 494);
+    const below = line("২৪. নার্সিং ইনস্ট্রাক্টর ইনচার্জ, নার্সিং ইনস্টিটিউট", 455);
+    const numbered = [line("২২. সেবা তত্ত্বাবধায়ক/উপসেবা তত্ত্বাবধায়ক,", 468)];
+    expect(holeLines(band(above, below), numbered).map((entry) => entry.text)).toEqual([
+      "২২. সেবা তত্ত্বাবধায়ক/উপসেবা তত্ত্বাবধায়ক,",
+    ]);
+    // Without a number the only line could be entry ২২ or ২৩, so it is not placed at all.
+    const unnumbered = [line("সেবা তত্ত্বাবধায়ক/উপসেবা তত্ত্বাবধায়ক,", 468)];
+    expect(holeLines(band(above, below), unnumbered)).toEqual([]);
+  });
+
+  it("gives a recovered entry the list's size, not the crop's double-height box", () => {
+    const above = line("২৪. নার্সিং ইনস্ট্রাক্টর ইনচার্জ, নার্সিং ইনস্টিটিউট", 455);
+    const below = line("২৭. প্রশাসনিক কর্মকর্তা (সকল)/হিসাব রক্ষণ কর্মকর্তা, ঢাকা;", 415);
+    // A crop drawn at four times the page reports the entry at twice the body size.
+    const read = [line("২৫. কো-অর্ডিনেটর,", 442, 13.1)];
+    const [recovered] = holeLines(band(above, below), read);
+    expect(recovered.size).toBe(above.size);
   });
 });
