@@ -10,29 +10,29 @@ export default function HomePage() {
       <section className="hero">
         <div className="hero__grid">
           <div>
-            <span className="eyebrow">PDF → Word · বাংলা কাগজপত্রের স্টুডিও</span>
+            <span className="eyebrow">বাংলা লেখার সব টুল · এক সাইটে</span>
             <h1 className="bangla-book">
-              PDF-এর লেখা, <em>এখন এডিটেবল</em>।
+              বাংলা লেখার সব কিছু, <em>এক জায়গায়</em>।
             </h1>
             <p className="hero__lead bangla-book">
-              যুক্তাক্ষর ভেঙে যায়, টেবিল উধাও, শেষে পুরোটা আবার টাইপ — এই ঝামেলা আর লাগবে না। লেখো PDF-এর ভেতরের
-              লেখাটা পড়ে নেয়, পুরনো SutonnyMJ/Bijoy হলে ANSI গ্লিফ ঠিক করে, তারপর একটা সত্যিকারের <b>.docx</b> বানায়।
-              আর মূল পাতার পাশে রেখে মিলিয়েও দেখায়।
+              PDF-এর লেখা এডিটেবল Word বানাও, পুরনো SutonnyMJ/Bijoy লেখা ফিক্স করো, রোমানে লিখে বাংলা টাইপ করো,
+              বানান আর যতিচিহ্নের ভুল ধরো, লেখা শুনো বা নিজে বলে লেখো। সাইনআপ নেই, ফাইল কোথাও যায় না — সব তোমার
+              ব্রাউজারেই।
             </p>
             <ul className="hero__points">
               <li>
-                <Check size={15} aria-hidden="true" /> যুক্তাক্ষর ভাঙে না
+                <Check size={15} aria-hidden="true" /> PDF → Word
               </li>
               <li>
-                <Type size={15} aria-hidden="true" /> ANSI → ইউনিকোড
+                <Type size={15} aria-hidden="true" /> টাইপিং + ANSI ফিক্স
               </li>
               <li>
-                <ShieldCheck size={15} aria-hidden="true" /> ফাইল আপনার ডিভাইসেই থাকে
+                <ShieldCheck size={15} aria-hidden="true" /> সব ডিভাইসেই · নো আপলোড
               </li>
             </ul>
             <p className="hero__footnote">
-              কোনো অ্যাকাউন্ট নেই, কোনো সার্ভার নেই — পুরো কাজটা আপনার ব্রাউজারেই হয়। স্ক্যান করা পাতা OCR দিয়ে পড়া
-              হয়; বানান যাচাই, পড়ে শোনানো আর অনুবাদ আছে আলাদা টুলে।
+              নিচে PDF ফেললেই Word রেডি। টাইপিং, বানান, ভয়েস, রোমান, অনুবাদ — সব{" "}
+              <Link href="/tools/">লেখার টুল</Link> পাতায়।
             </p>
           </div>
           <UploadForm />

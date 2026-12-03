@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { joinSpans, type TextLine } from "@/lib/conversion/extract";
 import { analyzeText } from "@/lib/conversion/text";
-import { mergeLines, needsLowerBand, replaceEmailInLine } from "@/lib/conversion/ocr";
+import { findGapBands, LIST_ENTRY, mergeLines, needsLowerBand, replaceEmailInLine } from "@/lib/conversion/ocr";
 
 const line = (text: string, y: number): TextLine => ({
   spans: [{ text, x: 50, width: 200, y, size: 11, bold: false }],
@@ -45,6 +45,23 @@ describe("page completeness", () => {
     const left = { ...line("ঢাকা", 500), x0: 60, x1: 120 };
     const right = { ...line("চট্টগ্রাম", 500), x0: 300, x1: 400 };
     expect(mergeLines([left], [right]).map((item) => item.text)).toEqual(["ঢাকা", "চট্টগ্রাম"]);
+  });
+
+  it("finds the hole where a whole list entry was skipped", () => {
+    const rows = [700, 687, 632, 619, 606].map((y, index) => line(`আইটেম ${index}`, y));
+    const bands = findGapBands(rows, 842);
+    expect(bands).toHaveLength(1);
+    expect(bands[0].height).toBeGreaterThan(30);
+  });
+
+  it("does not invent gaps on evenly spaced lines", () => {
+    const rows = [700, 687, 674, 661].map((y, index) => line(`আইটেম ${index}`, y));
+    expect(findGapBands(rows, 842)).toEqual([]);
+  });
+
+  it("only accepts recovered lines that are numbered list entries", () => {
+    expect(LIST_ENTRY.test("১২. সহকারী পরিচালক, নার্সিং কলেজ")).toBe(true);
+    expect(LIST_ENTRY.test("গা 0 শী হা eg সা")).toBe(false);
   });
 
   it("restores the address on a ruined signature-email line", () => {

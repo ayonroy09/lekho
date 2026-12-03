@@ -75,8 +75,8 @@ try {
   const homeHtml = await home.text();
   check("home page is served", home.status === 200, `status ${home.status}`);
   check(
-    "home page carries the studio heading",
-    homeHtml.includes("PDF-এর লেখা") && homeHtml.includes("এখন এডিটেবল"),
+    "home page carries the writing-tools heading",
+    homeHtml.includes("বাংলা লেখার সব কিছু") && homeHtml.includes("এক জায়গায়"),
   );
   check("home page ships the upload control", /type="file"/.test(homeHtml));
   check("home page offers the batch queue", homeHtml.includes("ব্যাচ রূপান্তর"));

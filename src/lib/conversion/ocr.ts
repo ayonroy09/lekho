@@ -186,6 +186,28 @@ export async function ocrPages(
         }
       }
       if (best) {
+        // Whole entries go missing where faint print sits between the lines a pass did read.
+        // Re-read those holes and keep the numbered entries they contain.
+        const recovered: TextLine[] = [];
+        for (const band of findGapBands(best.lines, canvas.height / RENDER_SCALE)) {
+          const lines = await readGapBand(canvas, band, worker);
+          recovered.push(...lines.filter((line) => LIST_ENTRY.test(line.text)));
+        }
+        if (recovered.length > 0) {
+          const lines = mergeLines(
+            best.lines,
+            recovered.map((line) => ({ ...line, text: repairOcrText(line.text) })),
+          );
+          if (lines.length !== best.lines.length) {
+            best = {
+              ...best,
+              lines,
+              text: repairOcrText(normalizeUnicodeText(lines.map((line) => line.text).join("\n"))),
+            };
+          }
+        }
+      }
+      if (best) {
         const lines = await repairEmailLines(canvas, best.lines, worker);
         if (lines !== best.lines) {
           best = {
@@ -270,6 +292,67 @@ async function readLowerBand(
   band.width = 0;
   band.height = 0;
   return toLines(data, height).map((line) => ({ ...line, y: line.y + shift }));
+}
+
+/** One numbered entry of a government distribution list, e.g. "১২. সহকারী পরিচালক…". */
+export const LIST_ENTRY = /^\s*[০-৯0-9]{1,2}\s*[।.)]\s*\S/;
+
+/**
+ * Finds the holes in a column of printed text: places where line spacing is much wider than the
+ * page's usual spacing, which is where a full-page pass dropped one or more short list entries.
+ * Returns crops in page points measured from the top, ready to hand to a canvas.
+ */
+export function findGapBands(lines: TextLine[], pageHeight: number): Array<{ top: number; height: number }> {
+  if (lines.length < 3 || pageHeight <= 0) return [];
+  const ordered = [...lines].sort((left, right) => right.y - left.y);
+  const steps = ordered
+    .slice(1)
+    .map((line, index) => ordered[index].y - line.y)
+    .filter((step) => step > 0)
+    .sort((left, right) => left - right);
+  if (steps.length === 0) return [];
+  const spacing = steps[Math.floor(steps.length / 2)];
+  const bands: Array<{ top: number; height: number }> = [];
+  for (let index = 1; index < ordered.length; index += 1) {
+    const upper = ordered[index - 1];
+    const lower = ordered[index];
+    const step = upper.y - lower.y;
+    if (step < spacing * 1.7 || step > pageHeight * 0.3) continue;
+    const from = lower.y + (lower.size || 10) * 1.2;
+    const to = upper.y - (upper.size || 10) * 0.2;
+    if (to - from < spacing * 0.5) continue;
+    bands.push({ top: pageHeight - to, height: to - from });
+  }
+  return bands;
+}
+
+/**
+ * Reads one gap from a cropped, contrast-boosted and doubled copy of the page. Faint 8–9pt print
+ * between dotted leaders only becomes readable at that size.
+ */
+async function readGapBand(
+  canvas: HTMLCanvasElement,
+  band: { top: number; height: number },
+  worker: OcrWorker,
+): Promise<TextLine[]> {
+  const scale = RENDER_SCALE;
+  const top = Math.max(0, Math.round(band.top * scale) - 4);
+  const height = Math.min(canvas.height - top, Math.round(band.height * scale) + 8);
+  if (height < 24) return [];
+  const crop = document.createElement("canvas");
+  crop.width = canvas.width * 2;
+  crop.height = height * 2;
+  const context = crop.getContext("2d", { willReadFrequently: true });
+  if (!context) return [];
+  context.filter = "grayscale(1) contrast(1.9)";
+  context.drawImage(canvas, 0, top, canvas.width, height, 0, 0, crop.width, crop.height);
+  await worker.setParameters({ tessedit_pageseg_mode: 6 as never, preserve_interword_spaces: "1" });
+  const { data } = await worker.recognize(crop, {}, { blocks: true });
+  await worker.setParameters(PASSES[0].options);
+  const shift = (canvas.height - top - height) / scale;
+  crop.width = 0;
+  crop.height = 0;
+  return toLines(data, height * 2).map((line) => ({ ...line, y: line.y + shift }));
 }
 
 const EMAIL_LINE = /(ই[- ]?মেইল|e-?mail)/i;

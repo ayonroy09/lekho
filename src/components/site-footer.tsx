@@ -11,7 +11,8 @@ export function SiteFooter() {
             <span className="brand__name">লেখো</span>
           </div>
           <p className="site-footer__note bangla-book">
-            বাংলা কাগজপত্র নিয়ে কাজ করা মানুষদের জন্য ছোট একটা খোলা টুল। ফাইল আপনার কম্পিউটার ছেড়ে কোথাও যায় না।
+            বাংলা লেখার সব টুল এক জায়গায় — PDF থেকে Word, টাইপিং, বানান, ভয়েস, রোমান, অনুবাদ। সব তোমার
+            ব্রাউজারেই হয়, ফাইল কোথাও যায় না।
           </p>
         </div>
         <div>
@@ -37,7 +38,7 @@ export function SiteFooter() {
       </div>
       <div className="shell site-footer__base">
         <span>MIT License · ২০২৬</span>
-        <span>বাংলার কাগজপত্রের জন্য বানানো</span>
+        <span>বাংলা লেখার জন্য বানানো</span>
       </div>
     </footer>
   );

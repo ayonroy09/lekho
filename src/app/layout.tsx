@@ -19,16 +19,16 @@ const kalpurush = localFont({
 
 export const metadata: Metadata = {
   title: {
-    default: "লেখো — PDF থেকে এডিটযোগ্য বাংলা Word",
+    default: "লেখো — বাংলা লেখার সব টুল এক জায়গায়",
     template: "%s · লেখো",
   },
   description:
-    "বাংলা PDF-এর লেখা, যুক্তাক্ষর ও টেবিল অটুট রেখে এডিটযোগ্য Word (.docx) বানায়। SutonnyMJ/Bijoy ANSI মেরামত করে। ওপেন সোর্স, MIT।",
+    "PDF-কে এডিটেবল Word, ANSI ফিক্স, ফোনেটিক টাইপিং, বানান চেক, ভয়েস, রোমান আর অনুবাদ — বাংলা লেখার সব টুল এক সাইটে, সাইনআপ ছাড়া।",
   applicationName: "Lekho",
   authors: [{ name: "Lekho contributors" }],
   openGraph: {
-    title: "লেখো — বাংলা ডকুমেন্ট স্টুডিও",
-    description: "PDF থেকে Word, বাংলা অটুট। ওপেন সোর্স।",
+    title: "লেখো — বাংলা লেখার সব টুল এক জায়গায়",
+    description: "PDF থেকে Word, টাইপিং, বানান, ভয়েস আর অনুবাদ — এক জায়গায়, ব্রাউজারেই।",
     type: "website",
   },
 };
