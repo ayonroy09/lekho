@@ -106,6 +106,8 @@ export async function ocrPages(
       };
       let best: OcrPageResult | null = null;
       let bestGood = false;
+      const readings: OcrPageResult[] = [];
+      const raws: unknown[] = [];
       for (let attempt = 0; attempt < maxAttempts && !bestGood; attempt += 1) {
         await worker.setParameters(PASSES[attempt].options);
         const { data } = await worker.recognize(canvas, {}, { blocks: true });
@@ -124,18 +126,50 @@ export async function ocrPages(
           !best ||
           coverage > (best.coverage ?? 0) * 1.03 ||
           (coverage >= (best.coverage ?? 0) * 0.97 && score.confidence > best.confidence);
+        const reading: OcrPageResult = {
+          pageNumber,
+          lines,
+          text,
+          confidence: score.confidence,
+          coverage: score.coverage,
+          attempts: attempt + 1,
+          tables: [],
+        };
+        readings.push(reading);
+        raws.push(data);
         if (better) {
-          best = {
-            pageNumber,
-            lines,
-            text,
-            confidence: score.confidence,
-            coverage: score.coverage,
-            attempts: attempt + 1,
-            tables: await tablesOnCanvas(canvas, data, readCrop),
-          };
+          best = { ...reading, tables: await tablesOnCanvas(canvas, data, readCrop) };
+          readings[readings.length - 1] = best;
         }
         bestGood = score.good;
+      }
+      if (best) {
+        const index = readings.indexOf(best);
+        // A pass that loses on coverage can still be the only one that sees the ruled table. Look
+        // for the table in the other readings before the merged lines are used.
+        if (best.tables.length === 0) {
+          for (let other = 0; other < readings.length; other += 1) {
+            if (other === index) continue;
+            const tables = await tablesOnCanvas(canvas, raws[other], readCrop);
+            if (tables.length > 0) {
+              best = { ...best, tables };
+              break;
+            }
+          }
+        }
+        // Both passes read the same print. Keep the winning reading as the base and add only the
+        // lines it missed, so a fuller pass never costs the lines the shorter pass did read.
+        const missed = readings.filter((_, other) => other !== index).flatMap((reading) => reading.lines);
+        if (missed.length > 0) {
+          const lines = mergeLines(best.lines, missed);
+          if (lines.length !== best.lines.length) {
+            best = {
+              ...best,
+              lines,
+              text: repairOcrText(normalizeUnicodeText(lines.map((line) => line.text).join("\n"))),
+            };
+          }
+        }
       }
       if (best && needsLowerBand(best.lines, canvas.height / RENDER_SCALE)) {
         const extra = await readLowerBand(canvas, best.lines, worker);
@@ -188,10 +222,27 @@ export function mergeLines(first: TextLine[], extra: TextLine[]): TextLine[] {
   for (const line of extra) {
     const key = line.text.replace(/\s+/g, " ").trim();
     if (!key || seen.has(key)) continue;
+    // Two passes rarely agree on the text of a faint line; the same physical line must still count
+    // once. Compare the place on the page, not only the string, and keep the fuller reading.
+    const same = merged.findIndex((item) => samePlace(item, line));
+    if (same >= 0) continue;
     seen.add(key);
     merged.push(line);
   }
   return merged.sort((left, right) => right.y - left.y);
+}
+
+/**
+ * True when two readings name the same printed line. Line spacing on these documents is at least a
+ * full point size, so anything within ~0.4 of the font size is the same line; the horizontal
+ * overlap keeps two neighbouring table cells from collapsing into one.
+ */
+function samePlace(left: TextLine, right: TextLine): boolean {
+  const tolerance = Math.max(3, Math.max(left.size || 10, right.size || 10) * 0.7);
+  if (Math.abs(left.y - right.y) > tolerance) return false;
+  const overlap = Math.min(left.x1, right.x1) - Math.max(left.x0, right.x0);
+  const narrower = Math.min(left.x1 - left.x0, right.x1 - right.x0);
+  return overlap > 0 && (narrower <= 0 || overlap >= narrower * 0.3);
 }
 
 type OcrWorker = Awaited<ReturnType<typeof createOcrWorker>>;

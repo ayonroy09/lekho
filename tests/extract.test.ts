@@ -29,6 +29,24 @@ describe("page completeness", () => {
     expect(merged.map((item) => item.text)).toEqual(["৯. চীফ একাউন্টস", "১০. নির্দেশনা"]);
   });
 
+  it("adds a list line a second pass found where the text differs slightly", () => {
+    const merged = mergeLines(
+      [line("১. সচিব, স্বাস্থ্য সেবা বিভাগ", 700), line("২. সচিব, স্বাস্থ্য শিক্ষা বিভাগ", 670)],
+      [line("১. সচিব, স্বাস্থ্য সেবা বিভাগ, ঢাকা;", 699), line("ত. বিজ্ঞাপনী পরিচালক (স্বাস্থ্য)", 640)],
+    );
+    expect(merged.map((item) => item.text)).toEqual([
+      "১. সচিব, স্বাস্থ্য সেবা বিভাগ",
+      "২. সচিব, স্বাস্থ্য শিক্ষা বিভাগ",
+      "ত. বিজ্ঞাপনী পরিচালক (স্বাস্থ্য)",
+    ]);
+  });
+
+  it("keeps two separate lines that sit close together in different columns", () => {
+    const left = { ...line("ঢাকা", 500), x0: 60, x1: 120 };
+    const right = { ...line("চট্টগ্রাম", 500), x0: 300, x1: 400 };
+    expect(mergeLines([left], [right]).map((item) => item.text)).toEqual(["ঢাকা", "চট্টগ্রাম"]);
+  });
+
   it("restores the address on a ruined signature-email line", () => {
     expect(replaceEmailInLine("ই-মেইল-17)07)001117.00৬.)0", "info@dgnm.gov.bd")).toBe("ই-মেইল-info@dgnm.gov.bd");
   });
