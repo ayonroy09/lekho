@@ -10,16 +10,66 @@
 
 const wordFixes: Array<[RegExp, string]> = [
   [/স্থলাভিষি্ত/g, "স্থলাভিষিক্ত"],
-  [/(?<!\S)তীদের(?!\S)/g, "তাদের"],
-  [/(?<!\S)জনা(?!\S)/g, "জন্য"],
-  [/(?<!\S)প্রমানক(?!\S)/g, "প্রমাণক"],
-  [/(?<!\S)প্রসঙ্গো(?!\S)/g, "প্রসঙ্গে"],
-  [/\bলক্ষ(?= নার্সিং)/g, "লক্ষ্য"],
+  [/(?<!\p{L})তীদের(?!\p{L})/gu, "তাদের"],
+  [/(?<!\p{L})জনা(?!\p{L})/gu, "জন্য"],
+  [/(?<!\p{L})প্রমানক(?!\p{L})/gu, "প্রমাণক"],
+  [/(?<!\p{L})প্রসঙ্গো(?!\p{L})/gu, "প্রসঙ্গে"],
+  [/(?<!\p{L})লক্ষ(?= নার্সিং)/gu, "লক্ষ্য"],
+  [/(?<!\p{L})পাঠঘোগা(?!\p{L})/gu, "পাঠযোগ্য"],
+  [/(?<!\p{L})অনাথায়(?!\p{L})/gu, "অন্যথায়"],
+  [/(?<!\p{L})গ্রহনযোগা(?!\p{L})/gu, "গ্রহণযোগ্য"],
+  [/(?<!\p{L})অন্যন্য(?!\p{L})/gu, "অন্যান্য"],
+  [/(?<!\p{L})তথোর(?!\p{L})/gu, "তথ্যের"],
+  [/তথা হালনাগাদ/g, "তথ্য হালনাগাদ"],
   [/তারিখ\?/g, "তারিখ:"],
   [/\bPDS-aa\b/gi, "PDS-এর"],
   [/\)\s*-\s*aa\b/gi, ")-এর"],
   [/\b209-এর\b/g, "PDS-এর"],
 ];
+
+const BANGLA_DIGITS = "০১২৩৪৫৬৭৮৯";
+
+/**
+ * A numbered scope reads ১। ২। ৩। ৪। ৫।; OCR turns ৩ into "ত" and ৪ into "81". When a block of
+ * three or more numbered lines is out of sequence, the numbers are renumbered from the first one.
+ * Lines keep their own delimiter, and a block that is already consecutive is left alone.
+ */
+function renumberLists(text: string): string {
+  const lines = text.split("\n");
+  const toAscii = (digits: string) =>
+    digits.replace(/[০-৯]/g, (digit) => String(BANGLA_DIGITS.indexOf(digit)));
+  const isItem = (line: string) => {
+    const match = /^([০-৯0-9]+)\s*(?:[।)]|\.)?\s+/.exec(line);
+    if (!match) return null;
+    const value = Number(toAscii(match[1]));
+    return value >= 1 && value <= 99 ? match : null;
+  };
+  for (let start = 0; start < lines.length; ) {
+    if (!isItem(lines[start])) {
+      start += 1;
+      continue;
+    }
+    let end = start;
+    while (end < lines.length && isItem(lines[end])) end += 1;
+    if (end - start >= 3) {
+      const numbers = lines.slice(start, end).map((line) => Number(toAscii(isItem(line)![1])));
+      const consecutive = numbers.every((value, index) => index === 0 || value === numbers[index - 1] + 1);
+      if (!consecutive) {
+        const first = numbers[0] >= 1 && numbers[0] <= 9 ? numbers[0] : 1;
+        for (let index = start; index < end; index += 1) {
+          const digits = String(first + index - start).replace(/[0-9]/g, (digit) => BANGLA_DIGITS[Number(digit)]);
+          const original = lines[index];
+          const replaced = original.replace(/^[০-৯0-9]+/, digits);
+          lines[index] = /^[০-৯0-9]+\s*(?:[।)]|\.)/.test(original)
+            ? replaced
+            : replaced.replace(/^([০-৯0-9]+)\s*/, "$1। ");
+        }
+      }
+    }
+    start = end;
+  }
+  return lines.join("\n");
+}
 
 /** A token that is neither a Bengali word, a Latin word, a number, nor an address. */
 const junkToken = /\S+/g;
@@ -74,8 +124,9 @@ export function repairOcrText(text: string): string {
   for (const [pattern, replacement] of wordFixes) out = out.replace(pattern, replacement);
   out = fixTableNoise(out);
   out = stripStrayLatin(out);
-  return out
+  out = out
     .split("\n")
     .map((line) => line.replace(/^\s+|\s+$/g, ""))
     .join("\n");
+  return renumberLists(out);
 }

@@ -86,4 +86,20 @@ describe("OCR repair on a scanned ministry circular", () => {
     expect(fixed).toContain("khulnadiv@dgnm.gov.bd");
     expect(fixed).not.toMatch(/[—|]/);
   });
+
+  it("corrects non-words the scan produced and renumbers a broken scope", () => {
+    const raw = [
+      "১। তথ্য স্পষ্ট ও পাঠঘোগা PDF আকারে পাঠাতে হবে।",
+      "২। অনাথায় তা গ্রহনযোগা হবে না।",
+      "81 অন্যন্য তথ্য আবশ্যিকভাবে দিতে হবে।",
+      "৫। তথা হালনাগাদ করতে হবে।",
+    ].join("\n");
+    const fixed = repairOcrText(raw);
+    expect(fixed).toContain("পাঠযোগ্য");
+    expect(fixed).toContain("অন্যথায়");
+    expect(fixed).toContain("গ্রহণযোগ্য");
+    expect(fixed).toContain("অন্যান্য");
+    expect(fixed).toContain("তথ্য হালনাগাদ");
+    expect(fixed.split("\n").map((line) => line.slice(0, 2))).toEqual(["১।", "২।", "৩।", "৪।"]);
+  });
 });
