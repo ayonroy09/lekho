@@ -75,11 +75,11 @@ try {
   const homeHtml = await home.text();
   check("home page is served", home.status === 200, `status ${home.status}`);
   check(
-    "home page carries the writing-tools heading",
-    homeHtml.includes("বাংলা লেখার সব কিছু") && homeHtml.includes("এক জায়গায়"),
+    "home page carries the toolbox heading",
+    homeHtml.includes("কোন কাজটি করতে চান") && homeHtml.includes("বেছে নিন"),
   );
   check("home page ships the upload control", /type="file"/.test(homeHtml));
-  check("home page offers the batch queue", homeHtml.includes("ব্যাচ রূপান্তর"));
+  check("home page offers the batch queue", homeHtml.includes("ব্যাচ রূপান্তর") || homeHtml.includes("অনেক নথি"));
 
   for (const route of ["/studio/", "/library/", "/tools/", "/credits/", "/share/"]) {
     const response = await fetch(`${site}${route}`);

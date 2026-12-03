@@ -1,122 +1,187 @@
 import Link from "next/link";
-import { ArrowRight, Check, Clock3, ShieldCheck, Sparkles, Type } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUpRight,
+  Check,
+  FileText,
+  HardDrive,
+  Keyboard,
+  Mic,
+  ShieldCheck,
+  SpellCheck,
+  Type,
+} from "lucide-react";
 import { UploadForm } from "@/components/upload-form";
 import { BatchUpload } from "@/components/batch-upload";
 import { RecentDocuments } from "@/components/recent-documents";
 
+type Tool = { name: string; detail: string; href: string };
+type Group = { title: string; note: string; icon: LucideIcon; tools: Tool[] };
+
+const GROUPS: Group[] = [
+  {
+    title: "রূপান্তর",
+    note: "PDF, স্ক্যান কপি, টেবিল — সব এডিটেবল Word-এ",
+    icon: FileText,
+    tools: [
+      { name: "PDF → Word", detail: "লেখা, টেবিল আর পাতা — এডিটেবল .docx", href: "/studio/" },
+      { name: "পুরনো Bijoy ফাইল", detail: "SutonnyMJ / ANSI লেখা ইউনিকোডে", href: "/tools/docx/" },
+      { name: "একসাথে অনেক ফাইল", detail: "একবারে ৮টি PDF, একটা একটা করে", href: "#bulk" },
+    ],
+  },
+  {
+    title: "শুদ্ধি",
+    note: "বানান, যুক্তাক্ষর, সংখ্যা ও তারিখ",
+    icon: SpellCheck,
+    tools: [
+      { name: "বানান ও যুক্তাক্ষর", detail: "ভাঙা অক্ষর, ভুল চিহ্ন, পুরনো বানান", href: "/tools/spellcheck/" },
+      { name: "সংখ্যা ও তারিখ", detail: "২০২৬ ↔ 2026, দুই দিকেই", href: "/tools/numerals/" },
+      { name: "অক্ষর শুদ্ধি", detail: "মিশ্র লিপি আর নষ্ট কোড পরিষ্কার", href: "/tools/script/" },
+    ],
+  },
+  {
+    title: "টাইপিং",
+    note: "অভ্র, ITRANS ও রোমান রূপান্তর",
+    icon: Keyboard,
+    tools: [
+      { name: "ফোনেটিক টাইপিং", detail: "ami kemon acho → আমি কেমন আছো", href: "/tools/typing/" },
+      { name: "বাংলা → রোমান", detail: "বাংলা লেখা ইংরেজি অক্ষরে", href: "/tools/roman/" },
+      { name: "শব্দমূল ও স্টপওয়ার্ড", detail: "পড়ছে → পড়া; বারবার আসা শব্দ", href: "/tools/stemmer/" },
+    ],
+  },
+  {
+    title: "মুখে ও কানে",
+    note: "পড়ে শোনান, বলে লিখুন, অনুবাদ করুন",
+    icon: Mic,
+    tools: [
+      { name: "পড়ে শোনান", detail: "বাংলা ভয়েসে পাতা পড়ে দেয়", href: "/tools/read/" },
+      { name: "বলে লিখুন", detail: "মুখের কথা সরাসরি লেখায়", href: "/tools/dictation/" },
+      { name: "অনুবাদ", detail: "বাংলা ↔ ইংরেজি, বাক্য ধরে ধরে", href: "/tools/translate/" },
+    ],
+  },
+];
+
 export default function HomePage() {
   return (
-    <div className="shell">
-      <section className="hero">
-        <div className="hero__grid">
-          <div>
-            <span className="eyebrow">বাংলা লেখার সব টুল · এক সাইটে</span>
-            <h1 className="bangla-book">
-              বাংলা লেখার সব কিছু, <em>এক জায়গায়</em>।
-            </h1>
-            <p className="hero__lead bangla-book">
-              PDF-এর লেখা এডিটেবল Word বানাও, পুরনো SutonnyMJ/Bijoy লেখা ফিক্স করো, রোমানে লিখে বাংলা টাইপ করো,
-              বানান আর যতিচিহ্নের ভুল ধরো, লেখা শুনো বা নিজে বলে লেখো। সাইনআপ নেই, ফাইল কোথাও যায় না — সব তোমার
-              ব্রাউজারেই।
-            </p>
-            <ul className="hero__points">
-              <li>
-                <Check size={15} aria-hidden="true" /> PDF → Word
-              </li>
-              <li>
-                <Type size={15} aria-hidden="true" /> টাইপিং + ANSI ফিক্স
-              </li>
-              <li>
-                <ShieldCheck size={15} aria-hidden="true" /> সব ডিভাইসেই · নো আপলোড
-              </li>
-            </ul>
-            <p className="hero__footnote">
-              নিচে PDF ফেললেই Word রেডি। টাইপিং, বানান, ভয়েস, রোমান, অনুবাদ — সব{" "}
-              <Link href="/tools/">লেখার টুল</Link> পাতায়।
-            </p>
+    <div className="shell workspace">
+      <section className="ws-hero" aria-labelledby="ws-title">
+        <div className="ws-hero__copy">
+          <span className="eyebrow">টুলবক্স</span>
+          <h1 id="ws-title">
+            কোন কাজটি করতে চান, <em>বেছে নিন</em>
+          </h1>
+          <p className="ws-hero__lead">
+            প্রতিটি টুল আলাদা, ফলাফল এক জায়গায়। ফাইল কনভার্ট করুন, লেখা শুধরে নিন, টাইপ করুন বা পড়ে
+            শোনান — কোনো ধাপেই অ্যাকাউন্ট খুলতে হবে না।
+          </p>
+          <div className="ws-hero__actions">
+            <a className="btn btn--primary" href="#tools">
+              টুল বেছে নিন
+              <ArrowDown size={18} aria-hidden="true" />
+            </a>
+            <Link className="btn btn--quiet" href="/library/">
+              আমার ডেস্ক
+            </Link>
+          </div>
+          <ul className="ws-facts">
+            <li>
+              <Check size={16} aria-hidden="true" /> ১১টি টুল
+            </li>
+            <li>
+              <ShieldCheck size={16} aria-hidden="true" /> সাইনআপ ছাড়াই
+            </li>
+            <li>
+              <HardDrive size={16} aria-hidden="true" /> ফাইল ব্রাউজারেই
+            </li>
+          </ul>
+        </div>
+
+        <div className="ws-quick" id="quick-start">
+          <div className="ws-quick__head">
+            <h2>হাতের কাজ সেরে ফেলুন</h2>
+            <span className="ws-chip">PDF → Word</span>
           </div>
           <UploadForm />
-          <BatchUpload />
         </div>
       </section>
 
-      <section className="section">
-        <div className="section-head">
-          <div>
-            <span className="eyebrow">কীভাবে কাজ করে</span>
-            <h2 className="bangla-book">তিন ধাপ, কোনো ম্যাজিক নেই</h2>
+      <div className="ws-layout">
+        <section className="ws-tools" id="tools" aria-labelledby="tools-title">
+          <div className="ws-section-head">
+            <div>
+              <span className="eyebrow">টুলবক্স</span>
+              <h2 id="tools-title">কাজ বেছে নিন</h2>
+            </div>
+            <Link href="/tools/" className="ws-more">
+              সব টুল <ArrowUpRight size={16} aria-hidden="true" />
+            </Link>
           </div>
-          <p>প্রতিটা ধাপে দেখতে পাবেন কী হচ্ছে — কোন পাতা ইউনিকোড, কোনটা ঠিক করা হচ্ছে, কোথায় লেখাই নেই।</p>
-        </div>
-        <ol className="steps">
-          <li>
-            <div className="step__num">০১</div>
-            <h3>PDF দিন</h3>
-            <p>PDF বেছে নিন বা টেনে ছেড়ে দিন। ফাইল আপনার ব্রাউজারেই থাকে — কোথাও আপলোড হয় না।</p>
-          </li>
-          <li>
-            <div className="step__num">০২</div>
-            <h3>লেখা পড়া আর ঠিক করা</h3>
-            <p>
-              প্রতি পাতার লেখা, ফন্ট আর কোথায় বসানো আছে — সব পড়া হয়। পুরনো Bijoy/SutonnyMJ হলে ANSI গ্লিফ আবার
-              ইউনিকোডে ফেরে, স্ক্যান করা পাতা হলে OCR পড়ে। পাশাপাশি রেখে মিলিয়ে দেখতে পারবেন।
-            </p>
-          </li>
-          <li>
-            <div className="step__num">০৩</div>
-            <h3>Word নামান, মিলিয়ে দেখুন</h3>
-            <p>
-              শিরোনাম, প্যারাগ্রাফ, টেবিল আর পৃষ্ঠা-বিভাজনসহ .docx নামান — চাইলে মূল পাতার ছবিও সাথে। Word-এ লেখা
-              থাকবে টেক্সট হিসেবেই, ছবির টুকরো নয়।
-            </p>
-          </li>
-        </ol>
-        <p className="scope-note">
-          <Clock3 size={15} aria-hidden="true" />
-          <span>
-            যা আছে: লেখার স্তরসহ PDF → DOCX, টেবিল, ANSI মেরামত, পাশাপাশি প্রুফ, OCR (বাংলা+ইংরেজি), মূল পাতার ছবি,
-            বানান আর গঠন যাচাই, পড়ে শোনানো, ভয়েস ইনপুট, অনুবাদ। যা এখনো নেই: হাতে আঁকা ছবি/শেপ আলাদা করে
-            এডিটযোগ্য করা, আর পুরো ব্যাকরণ পরীক্ষা।
-          </span>
-        </p>
-      </section>
 
-      <div className="manifesto">
-        <div className="shell manifesto__inner">
-          <blockquote className="bangla-book">
-            আমরা ছবি নিই না — <span>PDF-এর ভেতরের লেখাটাই</span> নিই। তাই Word-এ লেখা আসে টেক্সট হিসেবেই।
-          </blockquote>
-          <div className="manifesto__aside">
-            <b>কেন আলাদা</b>
-            PDF-এর ভেতরের লেখার স্তর, গ্লিফ আর পজিশন পড়ে আমরা প্যারাগ্রাফ আর টেবিল নতুন করে সাজাই। ফলে Word-এ
-            অক্ষর খোদাই করা ছবি নয় — বানান বদলানো, খোঁজা, অনুবাদ করা সবই চলে।
+          <div className="ws-groups">
+            {GROUPS.map((group) => {
+              const Icon = group.icon;
+              return (
+                <section className="ws-group" key={group.title} aria-labelledby={`group-${group.title}`}>
+                  <header className="ws-group__head">
+                    <span className="ws-group__icon">
+                      <Icon size={19} aria-hidden="true" />
+                    </span>
+                    <div>
+                      <h3 id={`group-${group.title}`}>{group.title}</h3>
+                      <p>{group.note}</p>
+                    </div>
+                  </header>
+                  <ul className="ws-tool-list">
+                    {group.tools.map((tool) => (
+                      <li key={tool.name}>
+                        <Link className="ws-tool" href={tool.href}>
+                          <span className="ws-tool__text">
+                            <span className="ws-tool__title">{tool.name}</span>
+                            <span className="ws-tool__detail">{tool.detail}</span>
+                          </span>
+                          <ArrowUpRight className="ws-tool__arrow" size={16} aria-hidden="true" />
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              );
+            })}
           </div>
-        </div>
+        </section>
+
+        <aside className="ws-rail" aria-label="আপনার ডেস্ক">
+          <section className="ws-panel">
+            <div className="ws-panel__head">
+              <h2>আপনার ডেস্ক</h2>
+              <Link href="/library/">সব ফাইল</Link>
+            </div>
+            <RecentDocuments limit={4} />
+          </section>
+
+          <section className="ws-panel ws-panel--note">
+            <h2>নথি কোথায় যায়?</h2>
+            <p>
+              কোথাও যায় না। রূপান্তর আপনার ব্রাউজারেই চলে, ফাইল কোনো সার্ভারে জমা হয় না। ডেস্কটি শুধু
+              এই ডিভাইসে থাকে — ব্রাউজারের ডেটা মুছলে সেটিও মুছে যায়।
+            </p>
+            <Link href="/tools/" className="ws-panel__link">
+              <Type size={16} aria-hidden="true" /> সব টুল দেখুন
+            </Link>
+          </section>
+        </aside>
       </div>
 
-      <section className="section">
-        <div className="section-head">
+      <section className="ws-bulk" id="bulk" aria-labelledby="bulk-title">
+        <div className="ws-section-head">
           <div>
-            <span className="eyebrow">আপনার ডেস্ক</span>
-            <h2 className="bangla-book">এই ব্রাউজারের ফাইলগুলো</h2>
+            <span className="eyebrow">দল বেঁধে</span>
+            <h2 id="bulk-title">একসাথে অনেক নথি</h2>
           </div>
-          <Link href="/library">সব দেখুন →</Link>
+          <p className="ws-bulk__note">স্ক্যান করা ফাইলগুলো একবারে ছাড়ুন — প্রতিটির ফলাফল আলাদা থাকবে।</p>
         </div>
-        <RecentDocuments />
-        <p style={{ marginTop: 16, fontSize: 12.5, color: "var(--muted)" }}>
-          ফাইলগুলো এই ব্রাউজারের IndexedDB-তে জমা থাকে — অ্যাপটা শুধু স্ট্যাটিক ফাইল, তাই কোনো সার্ভারে কিছু যায়
-          না।{" "}
-          <Link href="/library" style={{ color: "var(--accent-deep)" }}>
-            লাইব্রেরি খুলুন <ArrowRight size={12} style={{ display: "inline" }} />
-          </Link>
-        </p>
-        <p style={{ marginTop: 8, fontSize: 12.5, color: "var(--muted)" }}>
-          <Sparkles size={12} style={{ display: "inline", marginRight: 4 }} aria-hidden="true" />
-          লেখা নিয়ে আরও:{" "}
-          <Link href="/tools/" style={{ color: "var(--accent-deep)" }}>
-            টাইপিং, বানান, পড়ে শোনানো, ভয়েস ইনপুট আর অনুবাদ
-          </Link>
-        </p>
+        <BatchUpload />
       </section>
     </div>
   );

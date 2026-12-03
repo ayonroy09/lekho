@@ -82,6 +82,22 @@ describe("text analysis", () => {
     expect(result.text).toBe("");
   });
 
+  it("sends a real scan's glyph layer to OCR even though it contains vowel pairs", () => {
+    const soup = [
+      "jdm ss?E !q+aa.",
+      "rrc6rq6l n(ftin -Fr.",
+      "nfir s iise{ffi q1rrign",
+      "P{l!la. fi.,.Ns!",
+      "www.donm.oov.Dd",
+      "+.&,rc,--,@gs@. s qd",
+      "FsnEE! F{ffE! dlc 6,nn,",
+      "frB: PMIS srsroE { P.EoDl Dara sh..r",
+    ].join("\n");
+    const result = analyzeText(soup);
+    expect(result.quality).toBe("garbled");
+    expect(result.text).toBe("");
+  });
+
   it("still treats real English prose as clean text", () => {
     const english =
       "The Ministry of Environment, Forest and Climate Change has issued a circular about the Personal Data Sheet. All officers must update their information and send a readable PDF copy, otherwise the application will not be accepted.";
