@@ -102,4 +102,22 @@ describe("OCR repair on a scanned ministry circular", () => {
     expect(fixed).toContain("তথ্য হালনাগাদ");
     expect(fixed.split("\n").map((line) => line.slice(0, 2))).toEqual(["১।", "২।", "৩।", "৪।"]);
   });
+
+  it("keeps a Bengali number in Bengali digits and drops a dotted leader", () => {
+    const raw = [
+      "নং- 8৫.০৩,০০০০.০০৬.৯৯.০০২.২৬- 0৭ তারিখঃ ১৫/১১/২০২৬ খ্রিস্টাব্দ",
+      "পরিচালক, মেডিকেল কলেজ হাসপাতাল ----------------;",
+      "সাটিফিকেট ও ইনস্মাক্টর",
+      "নিরীক্ষা ও হিসার রক্ষণ কর্মকর্তা",
+      "চু)9-এর কপি",
+    ].join("\n");
+    const fixed = repairOcrText(raw);
+    expect(fixed).toContain("৪৫.০৩,০০০০.০০৬.৯৯.০০২.২৬- ০৭");
+    expect(fixed).toContain("হাসপাতাল;");
+    expect(fixed).not.toContain("----");
+    expect(fixed).toContain("সার্টিফিকেট");
+    expect(fixed).toContain("ইনস্ট্রাক্টর");
+    expect(fixed).toContain("হিসাব রক্ষণ");
+    expect(fixed).toContain("PDS-এর কপি");
+  });
 });

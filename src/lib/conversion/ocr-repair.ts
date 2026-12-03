@@ -25,6 +25,13 @@ const wordFixes: Array<[RegExp, string]> = [
   [/\bPDS-aa\b/gi, "PDS-এর"],
   [/\)\s*-\s*aa\b/gi, ")-এর"],
   [/\b209-এর\b/g, "PDS-এর"],
+  // Same page, same table: the P of PDS comes back as a Bengali চ with a broken bracket.
+  [/(?<!\p{L})চু\s*\)\s*9(?!\p{N})/gu, "PDS"],
+  [/(?<!\p{L})সাটিফিকেট(?!\p{L})/gu, "সার্টিফিকেট"],
+  [/(?<!\p{L})ইনস্মাক্টর(?!\p{L})/gu, "ইনস্ট্রাক্টর"],
+  [/(?<!\p{L})হিসার(?!\p{L})/gu, "হিসাব"],
+  [/(?<!\p{L})গ্রহনযোগ্য(?!\p{L})/gu, "গ্রহণযোগ্য"],
+  [/(?<!\p{L})গ্রহনের(?!\p{L})/gu, "গ্রহণের"],
 ];
 
 const BANGLA_DIGITS = "০১২৩৪৫৬৭৮৯";
@@ -49,21 +56,35 @@ function renumberLists(text: string): string {
       start += 1;
       continue;
     }
-    let end = start;
-    while (end < lines.length && isItem(lines[end])) end += 1;
-    if (end - start >= 3) {
-      const numbers = lines.slice(start, end).map((line) => Number(toAscii(isItem(line)![1])));
+    // One item can wrap onto the next line; the block only ends at a line that is not an item and
+    // not that single wrap.
+    const items = [start];
+    let cursor = start;
+    for (;;) {
+      let next = cursor + 1;
+      let wrapped = 0;
+      while (next < lines.length && !isItem(lines[next]) && lines[next].trim() && wrapped < 1) {
+        next += 1;
+        wrapped += 1;
+      }
+      if (next >= lines.length || !isItem(lines[next])) break;
+      items.push(next);
+      cursor = next;
+    }
+    const end = items[items.length - 1] + 1;
+    if (items.length >= 3) {
+      const numbers = items.map((line) => Number(toAscii(isItem(lines[line])![1])));
       const consecutive = numbers.every((value, index) => index === 0 || value === numbers[index - 1] + 1);
       if (!consecutive) {
         const first = numbers[0] >= 1 && numbers[0] <= 9 ? numbers[0] : 1;
-        for (let index = start; index < end; index += 1) {
-          const digits = String(first + index - start).replace(/[0-9]/g, (digit) => BANGLA_DIGITS[Number(digit)]);
-          const original = lines[index];
+        items.forEach((line, position) => {
+          const digits = String(first + position).replace(/[0-9]/g, (digit) => BANGLA_DIGITS[Number(digit)]);
+          const original = lines[line];
           const replaced = original.replace(/^[০-৯0-9]+/, digits);
-          lines[index] = /^[০-৯0-9]+\s*(?:[।)]|\.)/.test(original)
+          lines[line] = /^[০-৯0-9]+\s*(?:[।)]|\.)/.test(original)
             ? replaced
             : replaced.replace(/^([০-৯0-9]+)\s*/, "$1। ");
-        }
+        });
       }
     }
     start = end;
@@ -118,12 +139,44 @@ function fixTableNoise(text: string): string {
     .replace(/ +([।,;:!?])/g, "$1");
 }
 
+/**
+ * A dotted leader fills the gap before an office's phone or address and OCR returns it as a run of
+ * dashes, dots and bars. Keep the text before the leader and its closing punctuation.
+ */
+function stripLeaderTail(text: string): string {
+  return text
+    .split("\n")
+    .map((line) =>
+      line.replace(/[\s,;:]*[-–—_·.|]{3,}[\s\-–—_·.|:,;]*([;।])?\s*$/u, (tail: string, end?: string) =>
+        end ?? (/[;।]/u.test(tail) ? ";" : ""),
+      ),
+    )
+    .join("\n");
+}
+
+/**
+ * A registration number prints as ৪৫.০৩.০০০০…; a pass can return "8৫.০৩" and "0৭" with the odd
+ * ASCII digit inside a Bengali number. A digit run that already uses Bengali digits keeps them all,
+ * and the Bengali ৪ — a glyph that looks like an 8 — is the usual Latin digit left in such a run.
+ */
+function fixMixedDigitRuns(text: string): string {
+  return text.replace(/[0-9০-৯][0-9০-৯.,/:-]*[0-9০-৯]/g, (run) => {
+    if (!/[০-৯]/.test(run) || !/[0-9]/.test(run)) return run;
+    const latin = run.match(/[0-9]/g) ?? [];
+    const lone = latin.length === 1 ? latin[0] : "";
+    return run.replace(/[0-9]/g, (digit) => (lone === "8" && digit === "8" ? "৪" : BANGLA_DIGITS[Number(digit)]));
+  });
+}
+
 export function repairOcrText(text: string): string {
   if (!text) return text;
   let out = fixGovEmails(text);
+  // Before the noise filter: a leader token holds no letters, so the filter would take its closing
+  // ";" with it.
+  out = stripLeaderTail(out);
   for (const [pattern, replacement] of wordFixes) out = out.replace(pattern, replacement);
   out = fixTableNoise(out);
-  out = stripStrayLatin(out);
+  out = stripStrayLatin(fixMixedDigitRuns(out));
   out = out
     .split("\n")
     .map((line) => line.replace(/^\s+|\s+$/g, ""))
