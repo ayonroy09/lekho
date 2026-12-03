@@ -12,6 +12,7 @@ export default defineConfig([
     ".fidelity/**",
     "out/**",
     "public/**",
+    ".tmp-*.ts",
     "next-env.d.ts",
   ]),
 ]);
