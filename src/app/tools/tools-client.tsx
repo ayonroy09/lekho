@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { TextTools } from "@/components/text-tools";
+import { BengaliKit } from "@/components/bengali-kit";
 
 export function ToolsPageClient() {
   const [text, setText] = useState("");
@@ -50,6 +51,8 @@ export function ToolsPageClient() {
           </button>
         </div>
       )}
+
+      <BengaliKit />
     </div>
   );
 }

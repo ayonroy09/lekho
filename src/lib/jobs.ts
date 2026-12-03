@@ -13,7 +13,7 @@ export type ConvertSettings = {
   ocrAttempts?: number;
 };
 
-export const DEFAULT_SETTINGS: ConvertSettings = { source: "auto", ocr: true, pageImages: true, ocrAttempts: 2 };
+export const DEFAULT_SETTINGS: ConvertSettings = { source: "auto", ocr: true, pageImages: false, ocrAttempts: 2 };
 
 const emptyStats: DocumentStats = { pages: 0, words: 0, characters: 0, lines: 0, tables: 0 };
 export const emptyReport: DocumentReport = {

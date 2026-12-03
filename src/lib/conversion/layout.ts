@@ -190,10 +190,9 @@ export function buildBlocks(page: ExtractedPage): { blocks: Block[]; tables: num
       previousUsed ||
       !previousLine ||
       paragraph.align !== (line.align === "justify" ? "left" : line.align) ||
-      Math.abs(paragraph.size - line.size) > 0.8 ||
       list ||
-      (indent > 8 && Math.abs(indent) > 8) ||
-      previousLine.y - line.y > Math.max(previousLine.size, line.size) * 1.5 ||
+      Math.abs(indent - paragraph.indent) > body * 1.6 ||
+      previousLine.y - line.y > Math.max(previousLine.size, line.size) * 1.6 ||
       (/[।!?]$/.test(previousLine.text) && previousLine.text.length < 40);
 
     if (isNew) {
@@ -202,7 +201,7 @@ export function buildBlocks(page: ExtractedPage): { blocks: Block[]; tables: num
         kind: "paragraph",
         text: line.text,
         align: line.align,
-        size: line.size,
+        size: body,
         indent,
         bold: line.bold,
         list,

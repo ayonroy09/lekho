@@ -1,6 +1,38 @@
 import { describe, expect, it } from "vitest";
-import { joinSpans } from "@/lib/conversion/extract";
+import { joinSpans, type TextLine } from "@/lib/conversion/extract";
 import { analyzeText } from "@/lib/conversion/text";
+import { mergeLines, needsLowerBand, replaceEmailInLine } from "@/lib/conversion/ocr";
+
+const line = (text: string, y: number): TextLine => ({
+  spans: [{ text, x: 50, width: 200, y, size: 11, bold: false }],
+  cells: [{ text, x0: 50, x1: 250 }],
+  text,
+  x0: 50,
+  x1: 250,
+  y,
+  size: 11,
+  bold: false,
+  align: "justify",
+});
+
+describe("page completeness", () => {
+  it("asks for the lower band when a read stops in the upper half", () => {
+    expect(needsLowerBand([line("প্রথম লাইন", 700), line("নবম আইটেম", 380)], 842)).toBe(true);
+  });
+
+  it("leaves a page that reaches the footer alone", () => {
+    expect(needsLowerBand([line("প্রথম লাইন", 700), line("শেষ লাইন", 80)], 842)).toBe(false);
+  });
+
+  it("merges the second read without repeating lines and keeps page order", () => {
+    const merged = mergeLines([line("৯. চীফ একাউন্টস", 380)], [line("১০. নির্দেশনা", 330), line("৯. চীফ একাউন্টস", 379)]);
+    expect(merged.map((item) => item.text)).toEqual(["৯. চীফ একাউন্টস", "১০. নির্দেশনা"]);
+  });
+
+  it("restores the address on a ruined signature-email line", () => {
+    expect(replaceEmailInLine("ই-মেইল-17)07)001117.00৬.)0", "info@dgnm.gov.bd")).toBe("ই-মেইল-info@dgnm.gov.bd");
+  });
+});
 
 const span = (text: string, x: number, width: number, size = 12) => ({ text, x, width, size, y: 700, bold: false });
 

@@ -77,7 +77,7 @@ export async function buildDocx(input: {
       for (const block of blocks) if (block.kind === "paragraph") sizes.push(block.size);
     }
     sizes.sort((a, b) => a - b);
-    return Math.min(14, Math.max(9.5, sizes[Math.floor(sizes.length / 2)] ?? 11));
+    return Math.min(14, Math.max(10.5, sizes[Math.floor(sizes.length / 2)] ?? 11));
   })();
 
   const children: Array<Paragraph | Table> = [];

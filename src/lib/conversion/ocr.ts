@@ -111,7 +111,13 @@ export async function ocrPages(
         const lines = toLines(data, canvas.height);
         const text = normalizeUnicodeText(lines.map((line) => line.text).join("\n"));
         const score = pageScore(text, Math.round(data.confidence ?? 0));
-        const better = !best || (score.good && !bestGood) || (score.good === bestGood && score.coverage > (best.coverage ?? 0) * 1.03);
+        const coverage = score.coverage ?? 0;
+        // Faint print can make a confident pass stop halfway down the page. A fuller read wins;
+        // confidence only breaks a near tie.
+        const better =
+          !best ||
+          coverage > (best.coverage ?? 0) * 1.03 ||
+          (coverage >= (best.coverage ?? 0) * 0.97 && score.confidence > best.confidence);
         if (better) {
           best = {
             pageNumber,
@@ -125,6 +131,27 @@ export async function ocrPages(
         }
         bestGood = score.good;
       }
+      if (best && needsLowerBand(best.lines, canvas.height / RENDER_SCALE)) {
+        const extra = await readLowerBand(canvas, best.lines, worker);
+        if (extra.length > 0) {
+          const lines = mergeLines(best.lines, extra);
+          best = {
+            ...best,
+            lines,
+            text: normalizeUnicodeText(lines.map((line) => line.text).join("\n")),
+          };
+        }
+      }
+      if (best) {
+        const lines = await repairEmailLines(canvas, best.lines, worker);
+        if (lines !== best.lines) {
+          best = {
+            ...best,
+            lines,
+            text: normalizeUnicodeText(lines.map((line) => line.text).join("\n")),
+          };
+        }
+      }
       if (best) results.push(best);
       canvas.width = 0;
       canvas.height = 0;
@@ -133,6 +160,111 @@ export async function ocrPages(
     await worker.terminate();
   }
   return results;
+}
+
+/**
+ * True when the last read line sits far above the page's bottom edge, the signature of an OCR pass
+ * that gave up on faint print (page two of a memo often fades halfway down).
+ */
+export function needsLowerBand(lines: TextLine[], pageHeight: number): boolean {
+  if (lines.length === 0 || pageHeight <= 0) return false;
+  const lowest = Math.min(...lines.map((line) => line.y));
+  return lowest > pageHeight * 0.18;
+}
+
+/** Joins a second read of the page's lower band, dropping lines the first pass already had. */
+export function mergeLines(first: TextLine[], extra: TextLine[]): TextLine[] {
+  const seen = new Set(first.map((line) => line.text.replace(/\s+/g, " ").trim()));
+  const merged = [...first];
+  for (const line of extra) {
+    const key = line.text.replace(/\s+/g, " ").trim();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    merged.push(line);
+  }
+  return merged.sort((left, right) => right.y - left.y);
+}
+
+type OcrWorker = Awaited<ReturnType<typeof createOcrWorker>>;
+
+async function readLowerBand(
+  canvas: HTMLCanvasElement,
+  lines: TextLine[],
+  worker: OcrWorker,
+): Promise<TextLine[]> {
+  const scale = RENDER_SCALE;
+  const lowest = Math.min(...lines.map((line) => line.y));
+  const top = Math.max(0, Math.round(canvas.height - (lowest + 8) * scale));
+  const height = canvas.height - top;
+  if (height < 48) return [];
+  const band = document.createElement("canvas");
+  band.width = canvas.width;
+  band.height = height;
+  const context = band.getContext("2d", { willReadFrequently: true });
+  if (!context) return [];
+  context.drawImage(canvas, 0, top, canvas.width, height, 0, 0, canvas.width, height);
+  await worker.setParameters({ tessedit_pageseg_mode: 6 as never, preserve_interword_spaces: "1" });
+  const { data } = await worker.recognize(band, {}, { blocks: true });
+  await worker.setParameters(PASSES[0].options);
+  const shift = (canvas.height - top - height) / scale;
+  band.width = 0;
+  band.height = 0;
+  return toLines(data, height).map((line) => ({ ...line, y: line.y + shift }));
+}
+
+const EMAIL_LINE = /(ই[- ]?মেইল|e-?mail)/i;
+const EMAIL_ADDRESS = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
+
+/** Keeps the line's label and swaps its ruined tail for an address the line read actually gave. */
+export function replaceEmailInLine(text: string, email: string): string {
+  const label = /^(.*?(?:ই[- ]?মেইল|e-?mail)\s*[:\-–—]?\s*)/i.exec(text);
+  if (!label) return text;
+  return `${label[1]}${email.toLowerCase()}`;
+}
+
+/**
+ * A form's signature block prints "ই-মেইল: info@…", and a full-page pass can return that line as
+ * "ই-মেইল-17)07)…". Re-reading just that line at 2× recovers the address; a line that still has no
+ * valid address keeps its original text rather than guessing one.
+ */
+async function repairEmailLines(
+  canvas: HTMLCanvasElement,
+  lines: TextLine[],
+  worker: OcrWorker,
+): Promise<TextLine[]> {
+  const targets = lines.filter((line) => EMAIL_LINE.test(line.text) && !EMAIL_ADDRESS.test(line.text));
+  if (targets.length === 0) return lines;
+  const scale = RENDER_SCALE;
+  const repaired = [...lines];
+  let changed = false;
+  for (const line of targets) {
+    const left = Math.max(0, Math.round(line.x0 * scale) - 6);
+    const right = Math.min(canvas.width, Math.round(line.x1 * scale) + 6);
+    const top = Math.max(0, Math.round(canvas.height - (line.y + line.size * 1.6) * scale));
+    const bottom = Math.min(canvas.height, Math.round(canvas.height - (line.y - line.size * 0.7) * scale));
+    const width = right - left;
+    const height = bottom - top;
+    if (width < 20 || height < 8) continue;
+    const crop = document.createElement("canvas");
+    crop.width = width * 2;
+    crop.height = height * 2;
+    const context = crop.getContext("2d", { willReadFrequently: true });
+    if (!context) continue;
+    context.imageSmoothingEnabled = true;
+    context.drawImage(canvas, left, top, width, height, 0, 0, width * 2, height * 2);
+    await worker.setParameters({ tessedit_pageseg_mode: 7 as never, preserve_interword_spaces: "1" });
+    const { data } = await worker.recognize(crop, {}, { blocks: true });
+    await worker.setParameters(PASSES[0].options);
+    crop.width = 0;
+    crop.height = 0;
+    const found = EMAIL_ADDRESS.exec(data.text ?? "")?.[0];
+    if (!found) continue;
+    const index = lines.indexOf(line);
+    if (index < 0) continue;
+    repaired[index] = { ...line, text: replaceEmailInLine(line.text, found) };
+    changed = true;
+  }
+  return changed ? repaired : lines;
 }
 
 type PdfDocument = Awaited<ReturnType<typeof openPdf>>;
