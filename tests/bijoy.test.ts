@@ -104,6 +104,30 @@ describe("text analysis", () => {
     expect(analyzeText(english).quality).toBe("clean");
   });
 
+  it("sends a mostly-Bengali layer with Latin fragments inside words to a re-read", () => {
+    const page = [
+      "উপর্যুক্ত বিষয়ের পরিপ্রেক্ষিতে জানানো যাচ্ছে যে, দাপ্তরিক কার্যক্রম Ayer পরিচালনা, মানবসম্পদ ব্যবস্থাপনা এবং",
+      "প্রয়োজনীয় তথ্য ও প্রমাণক সংশ্লিষ্ট £1)9-এর Ace! সংযুক্ত করে নিজ নিজ বিভাগের নির্ধারিত ই-মেইল ঠিকানায় পাঠাতে হবে।",
+      "চ05-এর তথ্য হালনাগাদ করার জন্য বিশেষভাবে নির্দেশ প্রদান করা হলো:",
+      "প্রমাণক সংযুক্তকরণ: প্রয়োজনীয় ক্ষেত্রে তখোর সমর্থনে সংশ্লিষ্ট কাগজপত্র ও প্রমাণক BIA করে সংযুক্ত করতে হবে।",
+      "ই-মেইল-17)07)001117.00৬.)0",
+    ].join("\n");
+    const result = analyzeText(page);
+    expect(result.quality).toBe("garbled");
+    expect(result.text).toBe("");
+  });
+
+  it("keeps real English words, URLs and e-mail addresses inside Bengali prose", () => {
+    const page = [
+      "সকল কর্মকর্তা PMIS system এ Personal Data Sheet হালনাগাদ করবেন।",
+      "ঠিকানা: www.dgnm.gov.bd এবং ই-মেইল dhakadiv@dgnm.gov.bd, chattogramdiv@dgnm.gov.bd।",
+      "নং- ৪৫.০৩.০০০০.০০৬.৯৯.০০২,২৬- ৭ তারিখ: ১৫/১১/২০২৬ খ্রিস্টাব্দ",
+    ].join("\n");
+    const result = analyzeText(page);
+    expect(result.quality).toBe("clean");
+    expect(result.text).toContain("PMIS");
+  });
+
   it("marks pages without a text layer as needing OCR", () => {
     const result = analyzeText("   ");
     expect(result.source).toBe("empty");

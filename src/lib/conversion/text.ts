@@ -97,6 +97,19 @@ export function normalizeUnicodeText(raw: string): string {
  * Decide whether a page's text layer is Unicode Bengali, legacy Bijoy/SutonnyMJ, or empty,
  * and repair legacy text.
  */
+const MIXED_GLYPH = /^(?=.*[\u0980-\u09FF])(?=.*[A-Za-z0-9])[^\s]+$|^[£¥€₹][\d(]/;
+
+/**
+ * A layer that mixes scripts inside one word — `চ05`, `17)07)001117.00৬`, `£1)9` — is broken glyph
+ * data, not prose: Bengali is never written with Latin letters or a currency sign inside a word.
+ * Real URLs, e-mail addresses and plain English words are not counted.
+ */
+function countResidue(text: string): number {
+  return text
+    .split(/\s+/)
+    .filter((token) => !/@|:\/\//.test(token) && MIXED_GLYPH.test(token)).length;
+}
+
 export function analyzeText(raw: string): AnalyzedText {
   const compact = raw.replace(/\s+/g, " ").trim();
   if (compact.length < 2) {
@@ -113,8 +126,25 @@ export function analyzeText(raw: string): AnalyzedText {
   const latin = countMatches(compact, LATIN);
   const markers = countMatches(compact, LEGACY_MARKERS);
 
-  if (bengali >= 6 && bengali >= latin * 0.25) {
+  const residue = countResidue(compact);
+  const words = compact.split(/\s+/).length;
+  // Even a mostly-Bengali page is unusable when its words carry stray Latin letters and digits:
+  // the reader gets `Ace!` and `BIA` where the paper had Bengali. Three such words on a page is
+  // already corruption, and a re-read recovers them.
+  const residueHeavy = residue >= 3 && residue / Math.max(1, words) >= 0.008;
+
+  if (bengali >= 6 && bengali >= latin * 0.25 && !residueHeavy) {
     return { text: normalizeUnicodeText(raw), source: "unicode", quality: "clean", repaired: false };
+  }
+
+  if (residueHeavy && bengali >= 6) {
+    return {
+      text: "",
+      source: "unicode",
+      quality: "garbled",
+      repaired: false,
+      note: "লেখার স্তরে মিশ্র অক্ষর — পাতাটি আবার পড়া হবে",
+    };
   }
 
   const looksEnglish = ENGLISH_STOPWORD.test(compact) || markers === 0 && countMatches(compact, /[aeiou]{2}|tion|ing\b|ment/gi) > latin * 0.12;
@@ -172,7 +202,7 @@ export function analyzeText(raw: string): AnalyzedText {
   }
 
   const passthrough = normalizeUnicodeText(raw);
-  if (scoreBengali(passthrough).garbled) {
+  if (residueHeavy || scoreBengali(passthrough).garbled) {
     return {
       text: "",
       source: "unicode",
