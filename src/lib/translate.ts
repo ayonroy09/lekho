@@ -1,38 +1,15 @@
 /**
- * Translation with two engines.
- *
- * `model` is the one that matters: the browser only knows a proxy URL
- * (`NEXT_PUBLIC_TRANSLATE_PROXY`); the provider key lives in the deployment that answers that URL
- * (see `server/translate-worker.mjs`, which reads `TRANSLATE_API_KEY`). Nothing secret can reach
- * this module, because a static export only ever inlines `NEXT_PUBLIC_*` values.
- *
- * `public` is the free MyMemory service, used when no proxy is configured. It needs no key but is
- * rate limited, so the app says so instead of pretending it is the model engine.
+ * Browser-only translation using the public MyMemory API when the user clicks Translate.
+ * Nothing is stored on any Lekho backend or server.
  */
 export type Direction = "bn-en" | "en-bn";
 
-export const PROXY_VARIABLE = "NEXT_PUBLIC_TRANSLATE_PROXY";
-export const MODEL_VARIABLE = "NEXT_PUBLIC_TRANSLATE_MODEL";
-export const KEY_VARIABLE = "TRANSLATE_API_KEY";
-
-export type ProviderConfig = { proxy: string; model: string };
-
-export function providerConfig(): ProviderConfig {
-  const proxy = (process.env.NEXT_PUBLIC_TRANSLATE_PROXY ?? "").trim().replace(/\/+$/, "");
-  const model = (process.env.NEXT_PUBLIC_TRANSLATE_MODEL ?? "").trim();
-  return { proxy, model };
-}
-
-export type Translation = { text: string; engine: "model" | "public"; hint: string | null };
+export type Translation = { text: string; engine: "public"; hint: string | null };
 
 export class TranslationError extends Error {
-  /** Name of the environment variable the operator has to set, when that is the problem. */
-  readonly missing: string | null;
-
-  constructor(message: string, missing: string | null = null) {
+  constructor(message: string) {
     super(message);
     this.name = "TranslationError";
-    this.missing = missing;
   }
 }
 
@@ -59,52 +36,6 @@ export function chunkText(text: string, size = 1600): string[] {
   return chunks;
 }
 
-async function readJson(response: Response): Promise<Record<string, unknown> | null> {
-  try {
-    return (await response.json()) as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-}
-
-function serverMessage(status: number, payload: Record<string, unknown> | null): TranslationError {
-  const missing = typeof payload?.missing === "string" ? payload.missing : null;
-  if (missing) {
-    return new TranslationError(
-      `অনুবাদ সার্ভারে চাবি নেই বা ভুল — ${missing} সেট করুন (চাবি শুধু সার্ভারে থাকে, ব্রাউজারে যায় না)।`,
-      missing,
-    );
-  }
-  const reason = typeof payload?.error === "string" ? ` (${payload.error})` : "";
-  const detail = typeof payload?.detail === "string" ? ` — ${payload.detail}` : "";
-  return new TranslationError(`অনুবাদ সার্ভার ${status} ফিরিয়ে দিয়েছে${reason}${detail}।`);
-}
-
-async function translateWithModel(
-  text: string,
-  direction: Direction,
-  config: ProviderConfig,
-  fetcher: typeof fetch,
-  signal?: AbortSignal,
-): Promise<string> {
-  const [from, to] = direction === "bn-en" ? ["bn", "en"] : ["en", "bn"];
-  const pieces: string[] = [];
-  for (const chunk of chunkText(text, 1600)) {
-    const response = await fetcher(config.proxy, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text: chunk, from, to, model: config.model || undefined }),
-      signal,
-    });
-    const payload = await readJson(response);
-    if (!response.ok) throw serverMessage(response.status, payload);
-    const output = typeof payload?.text === "string" ? payload.text.trim() : "";
-    if (!output) throw new TranslationError("অনুবাদ সার্ভার খালি উত্তর দিয়েছে।");
-    pieces.push(output);
-  }
-  return pieces.join("\n\n");
-}
-
 async function translateWithMyMemory(
   text: string,
   direction: Direction,
@@ -122,7 +53,15 @@ async function translateWithMyMemory(
     const payload = (await response.json()) as {
       responseData?: { translatedText?: string };
       responseStatus?: number;
+      responseDetails?: string;
     };
+    if (typeof payload.responseStatus === "number" && payload.responseStatus >= 400) {
+      throw new TranslationError(
+        payload.responseStatus === 429
+          ? "MyMemory-র দৈনিক অনুবাদের সীমা পূর্ণ হয়েছে। কিছুক্ষণ পরে আবার চেষ্টা করুন।"
+          : `অনুবাদ করা যায়নি (${payload.responseDetails || payload.responseStatus})।`,
+      );
+    }
     const output = payload.responseData?.translatedText?.trim();
     if (!output) throw new TranslationError("MyMemory খালি উত্তর দিয়েছে।");
     pieces.push(output);
@@ -136,16 +75,11 @@ export async function translateText(input: {
   signal?: AbortSignal;
   fetcher?: typeof fetch;
 }): Promise<Translation> {
-  const config = providerConfig();
   const fetcher = input.fetcher ?? fetch;
-  if (config.proxy) {
-    const text = await translateWithModel(input.text, input.direction, config, fetcher, input.signal);
-    return { text, engine: "model", hint: null };
-  }
   const text = await translateWithMyMemory(input.text, input.direction, fetcher, input.signal);
   return {
     text,
     engine: "public",
-    hint: `মডেল অনুবাদ বন্ধ আছে: ${PROXY_VARIABLE} সেট করুন। চাবি (${KEY_VARIABLE}) শুধু অনুবাদ সার্ভারে রাখুন।`,
+    hint: null,
   };
 }

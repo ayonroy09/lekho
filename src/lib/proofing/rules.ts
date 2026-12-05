@@ -162,7 +162,7 @@ export function proofread(text: string): Issue[] {
     });
   }
 
-  for (const match of text.matchAll(/(^|[\s"'“”‘’(\[—–-])([েৈোৌ])/g)) {
+  for (const match of text.matchAll(/(^|[\s"'“”‘’(\[—–-])([াীুূৃেৈোৌ])/g)) {
     issues.push({
       kind: "orthography",
       rule: "vowel-sign",
@@ -227,7 +227,7 @@ export function proofread(text: string): Issue[] {
     });
   }
 
-  for (const match of text.matchAll(new RegExp(`(^|[\\s])([${WORD_CHARS}]{2,})(\\s+)\\2`, "g"))) {
+  for (const match of text.matchAll(new RegExp(`(^|[\\s])([${WORD_CHARS}]{2,})(\\s+)\\2(?=$|[\\s।,;:!?)"'“”‘’—–-])`, "g"))) {
     const word = match[2];
     const index = match.index + match[1].length;
     issues.push({
@@ -393,7 +393,8 @@ export function proofread(text: string): Issue[] {
 
   for (const entry of LEXICON) {
     if (entry.wrong === entry.right) continue;
-    for (const match of text.matchAll(new RegExp(entry.wrong, "g"))) {
+    const pattern = new RegExp(`(?<![${WORD_CHARS}])${entry.wrong}(?![${WORD_CHARS}])`, "g");
+    for (const match of text.matchAll(pattern)) {
       issues.push({
         kind: "spelling",
         rule: "lexicon",
