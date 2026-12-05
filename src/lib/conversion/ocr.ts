@@ -175,12 +175,16 @@ export async function ocrPages(
         // Printed leaders ("মেডিকেল অফিসার, ----------------") are the one thing every pass trips
         // on. Re-read the page with the dots blanked and keep the lines that reading recovers.
         const masked = maskLeaders(canvas, best.lines);
-        if (masked) {
-          await worker.setParameters(PASSES[1].options);
-          const reread = await worker.recognize(masked, {}, { blocks: true });
-          await worker.setParameters(PASSES[0].options);
-          masked.width = 0;
-          masked.height = 0;
+        if (masked && masked.width > 0 && masked.height > 0) {
+          let reread: Awaited<ReturnType<OcrWorker["recognize"]>>;
+          try {
+            await worker.setParameters(PASSES[1].options);
+            reread = await worker.recognize(masked, {}, { blocks: true });
+            await worker.setParameters(PASSES[0].options);
+          } finally {
+            masked.width = 0;
+            masked.height = 0;
+          }
           const lines = preferMaskedLines(best.lines, toLines(reread.data, canvas.height));
           if (lines !== best.lines) {
             best = {
@@ -297,12 +301,17 @@ function lineBody(text: string): string {
  * than that, 24 px or longer and starting right after text, is a leader. Blanking those columns
  * leaves the entry behind them readable on its own.
  */
-function maskLeaders(canvas: HTMLCanvasElement, lines: TextLine[]): HTMLCanvasElement | null {
+export function maskLeaders(canvas: HTMLCanvasElement, lines: TextLine[]): HTMLCanvasElement | null {
+  if (canvas.width <= 0 || canvas.height <= 0) return null;
   const masked = document.createElement("canvas");
   masked.width = canvas.width;
   masked.height = canvas.height;
   const context = masked.getContext("2d", { willReadFrequently: true });
-  if (!context) return null;
+  if (!context) {
+    masked.width = 0;
+    masked.height = 0;
+    return null;
+  }
   context.drawImage(canvas, 0, 0);
   const image = context.getImageData(0, 0, masked.width, masked.height);
   const { data, width, height } = image;
@@ -350,9 +359,11 @@ function maskLeaders(canvas: HTMLCanvasElement, lines: TextLine[]): HTMLCanvasEl
       start = end;
     }
   }
-  masked.width = 0;
-  masked.height = 0;
-  if (runs === 0) return null;
+  if (runs === 0) {
+    masked.width = 0;
+    masked.height = 0;
+    return null;
+  }
   context.putImageData(image, 0, 0);
   return masked;
 }
@@ -514,6 +525,7 @@ async function readLowerBand(
   lines: TextLine[],
   worker: OcrWorker,
 ): Promise<TextLine[]> {
+  if (canvas.width <= 0 || canvas.height <= 0) return [];
   const scale = RENDER_SCALE;
   const lowest = Math.min(...lines.map((line) => line.y));
   const top = Math.max(0, Math.round(canvas.height - (lowest + 8) * scale));
@@ -522,16 +534,19 @@ async function readLowerBand(
   const band = document.createElement("canvas");
   band.width = canvas.width;
   band.height = height;
-  const context = band.getContext("2d", { willReadFrequently: true });
-  if (!context) return [];
-  context.drawImage(canvas, 0, top, canvas.width, height, 0, 0, canvas.width, height);
-  await worker.setParameters({ tessedit_pageseg_mode: 6 as never, preserve_interword_spaces: "1" });
-  const { data } = await worker.recognize(band, {}, { blocks: true });
-  await worker.setParameters(PASSES[0].options);
-  const shift = (canvas.height - top - height) / scale;
-  band.width = 0;
-  band.height = 0;
-  return toLines(data, height).map((line) => ({ ...line, y: line.y + shift }));
+  try {
+    const context = band.getContext("2d", { willReadFrequently: true });
+    if (!context) return [];
+    context.drawImage(canvas, 0, top, canvas.width, height, 0, 0, canvas.width, height);
+    await worker.setParameters({ tessedit_pageseg_mode: 6 as never, preserve_interword_spaces: "1" });
+    const { data } = await worker.recognize(band, {}, { blocks: true });
+    await worker.setParameters(PASSES[0].options);
+    const shift = (canvas.height - top - height) / scale;
+    return toLines(data, height).map((line) => ({ ...line, y: line.y + shift }));
+  } finally {
+    band.width = 0;
+    band.height = 0;
+  }
 }
 
 /** One numbered entry of a government distribution list, e.g. "১২. সহকারী পরিচালক…". */
@@ -691,6 +706,7 @@ async function readGapBand(
   band: GapBand,
   worker: OcrWorker,
 ): Promise<TextLine[]> {
+  if (canvas.width <= 0 || canvas.height <= 0) return [];
   const scale = RENDER_SCALE;
   // A crop cut exactly to the hole leaves Tesseract without ascenders or descenders to work from,
   // and it reads nothing. Half a line of the entries above and below is the context it needs.
@@ -702,53 +718,64 @@ async function readGapBand(
   const crop = document.createElement("canvas");
   crop.width = canvas.width * 2;
   crop.height = height * 2;
-  const context = crop.getContext("2d", { willReadFrequently: true });
-  if (!context) return [];
-  context.filter = "grayscale(1) contrast(1.9)";
-  context.drawImage(canvas, 0, top, canvas.width, height, 0, 0, crop.width, crop.height);
-  const shift = (canvas.height - top - height) / scale;
-  // Sparse text keeps a short entry and its printed number as one line instead of letting layout
-  // analysis merge it into the entry above; dense mode is the fallback when it finds nothing.
-  const reads: Array<{ mode: number; lines: TextLine[] }> = [];
-  for (const mode of [11, 6]) {
-    await worker.setParameters({ tessedit_pageseg_mode: mode as never, preserve_interword_spaces: "1" });
-    const { data } = await worker.recognize(crop, {}, { blocks: true });
-    const lines = cropLines(data, height, shift);
-    reads.push({ mode, lines });
-    if (lines.some((line) => /[\u0980-\u09FF]/.test(line.text))) break;
-  }
-  await worker.setParameters(PASSES[0].options);
-  // An entry whose words are followed by a long dotted leader reads as dots across the full width.
-  // Reading the left column alone keeps its words and drops the leader, but only a line that names
-  // one of the hole's missing numbers is trusted; anything else is the neighbour's text.
-  const expected = missingEntryNumbers(band.above.text, band.below.text);
-  if (expected.length > 0 && !reads.some((read) => read.lines.some((line) => /[\u0980-\u09FF]/.test(line.text)))) {
-    const narrow = document.createElement("canvas");
-    narrow.width = Math.round(canvas.width * 0.9);
-    narrow.height = height * 2;
-    const narrowContext = narrow.getContext("2d", { willReadFrequently: true });
-    if (narrowContext) {
-      narrowContext.filter = "grayscale(1) contrast(1.9)";
-      narrowContext.drawImage(canvas, 0, top, Math.round(canvas.width * 0.45), height, 0, 0, narrow.width, narrow.height);
-      for (const mode of [7, 6]) {
-        await worker.setParameters({ tessedit_pageseg_mode: mode as never, preserve_interword_spaces: "1" });
-        const { data } = await worker.recognize(narrow, {}, { blocks: true });
-        const lines = cropLines(data, height, shift)
-          .filter((line) => expected.includes(entryNumber(line.text) ?? ""))
-          .map((line) => ({ ...line, x0: line.x0 / 2, x1: line.x1 / 2 }));
-        if (lines.some((line) => /[\u0980-\u09FF]/.test(line.text))) {
-          reads.push({ mode, lines });
-          break;
-        }
-      }
-      await worker.setParameters(PASSES[0].options);
-      narrow.width = 0;
-      narrow.height = 0;
+  try {
+    const context = crop.getContext("2d", { willReadFrequently: true });
+    if (!context) return [];
+    context.filter = "grayscale(1) contrast(1.9)";
+    context.drawImage(canvas, 0, top, canvas.width, height, 0, 0, crop.width, crop.height);
+    const shift = (canvas.height - top - height) / scale;
+    // Sparse text keeps a short entry and its printed number as one line instead of letting layout
+    // analysis merge it into the entry above; dense mode is the fallback when it finds nothing.
+    const reads: Array<{ mode: number; lines: TextLine[] }> = [];
+    for (const mode of [11, 6]) {
+      await worker.setParameters({ tessedit_pageseg_mode: mode as never, preserve_interword_spaces: "1" });
+      const { data } = await worker.recognize(crop, {}, { blocks: true });
+      const lines = cropLines(data, height, shift);
+      reads.push({ mode, lines });
+      if (lines.some((line) => /[\u0980-\u09FF]/.test(line.text))) break;
     }
+    await worker.setParameters(PASSES[0].options);
+    // An entry whose words are followed by a long dotted leader reads as dots across the full width.
+    // Reading the left column alone keeps its words and drops the leader, but only a line that names
+    // one of the hole's missing numbers is trusted; anything else is the neighbour's text.
+    const expected = missingEntryNumbers(band.above.text, band.below.text);
+    const narrowSourceWidth = Math.round(canvas.width * 0.45);
+    if (
+      expected.length > 0 &&
+      narrowSourceWidth > 0 &&
+      !reads.some((read) => read.lines.some((line) => /[\u0980-\u09FF]/.test(line.text)))
+    ) {
+      const narrow = document.createElement("canvas");
+      narrow.width = Math.max(1, Math.round(canvas.width * 0.9));
+      narrow.height = height * 2;
+      try {
+        const narrowContext = narrow.getContext("2d", { willReadFrequently: true });
+        if (narrowContext) {
+          narrowContext.filter = "grayscale(1) contrast(1.9)";
+          narrowContext.drawImage(canvas, 0, top, narrowSourceWidth, height, 0, 0, narrow.width, narrow.height);
+          for (const mode of [7, 6]) {
+            await worker.setParameters({ tessedit_pageseg_mode: mode as never, preserve_interword_spaces: "1" });
+            const { data } = await worker.recognize(narrow, {}, { blocks: true });
+            const lines = cropLines(data, height, shift)
+              .filter((line) => expected.includes(entryNumber(line.text) ?? ""))
+              .map((line) => ({ ...line, x0: line.x0 / 2, x1: line.x1 / 2 }));
+            if (lines.some((line) => /[\u0980-\u09FF]/.test(line.text))) {
+              reads.push({ mode, lines });
+              break;
+            }
+          }
+          await worker.setParameters(PASSES[0].options);
+        }
+      } finally {
+        narrow.width = 0;
+        narrow.height = 0;
+      }
+    }
+    return reads[reads.length - 1].lines;
+  } finally {
+    crop.width = 0;
+    crop.height = 0;
   }
-  crop.width = 0;
-  crop.height = 0;
-  return reads[reads.length - 1].lines;
 }
 
 const EMAIL_LINE = /(ই[- ]?মেইল|e-?mail)/i;

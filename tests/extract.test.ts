@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { joinSpans, pageIsLegacy, toSpans, type TextLine } from "@/lib/conversion/extract";
 import { analyzeText, normalizeUnicodeText } from "@/lib/conversion/text";
-import { findGapBands, holeLines, LIST_ENTRY, mergeLines, needsLowerBand, preferMaskedLines, replaceEmailInLine } from "@/lib/conversion/ocr";
+import { findGapBands, holeLines, LIST_ENTRY, maskLeaders, mergeLines, needsLowerBand, preferMaskedLines, replaceEmailInLine } from "@/lib/conversion/ocr";
 
 const line = (text: string, y: number, size = 11): TextLine => ({
   spans: [{ text, x: 50, width: 200, y, size, bold: false }],
@@ -236,5 +236,59 @@ describe("gap holes in a numbered list", () => {
     const read = [line("২৫. কো-অর্ডিনেটর,", 442, 13.1)];
     const [recovered] = holeLines(band(above, below), read);
     expect(recovered.size).toBe(above.size);
+  });
+
+  it("never shrinks a returned masked canvas to 0x0 when leader dot runs are found", () => {
+    const width = 120;
+    const height = 40;
+    const pixels = new Uint8ClampedArray(width * height * 4).fill(255);
+    const drawDark = (x: number, y: number, w: number, h: number) => {
+      for (let yy = y; yy < y + h && yy < height; yy += 1) {
+        for (let xx = x; xx < x + w && xx < width; xx += 1) {
+          const idx = (yy * width + xx) * 4;
+          pixels[idx] = 0;
+          pixels[idx + 1] = 0;
+          pixels[idx + 2] = 0;
+        }
+      }
+    };
+    // Text strokes (>3 px tall) followed by a 44 px leader made of 2 px dots.
+    for (let x = 10; x < 24; x += 2) drawDark(x, 12, 1, 10);
+    for (let x = 28; x < 72; x += 4) drawDark(x, 20, 2, 2);
+
+    const imageData = { data: pixels, width, height };
+    const createdCanvas = {
+      width: 0,
+      height: 0,
+      getContext: () => ({
+        drawImage: () => {},
+        getImageData: () => imageData,
+        putImageData: () => {},
+      }),
+    };
+    const origDocument = globalThis.document;
+    globalThis.document = {
+      createElement: () => createdCanvas,
+    } as unknown as Document;
+    try {
+      const sourceCanvas = { width, height } as unknown as HTMLCanvasElement;
+      const sampleLine: TextLine = {
+        spans: [{ text: "নমুনা", x: 5, width: 35, y: 10, size: 10, bold: false }],
+        cells: [{ text: "নমুনা", x0: 5, x1: 40 }],
+        text: "নমুনা",
+        x0: 5,
+        x1: 40,
+        y: 10,
+        size: 10,
+        bold: false,
+        align: "left",
+      };
+      const masked = maskLeaders(sourceCanvas, [sampleLine]);
+      expect(masked).not.toBeNull();
+      expect(masked?.width).toBe(width);
+      expect(masked?.height).toBe(height);
+    } finally {
+      globalThis.document = origDocument;
+    }
   });
 });
