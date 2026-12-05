@@ -35,7 +35,7 @@ function isEnglishLine(line: string): boolean {
   return classifyScript(line).script === "latin";
 }
 
-function convertMixedBijoy(raw: string): { text: string; keptLatin: number } {
+export function convertMixedBijoy(raw: string): { text: string; keptLatin: number } {
   let keptLatin = 0;
   const text = raw
     .split("\n")
@@ -66,32 +66,44 @@ function convertMixedBijoy(raw: string): { text: string; keptLatin: number } {
 }
 
 /**
- * Dotted fill-in leaders ("........" or "-------") and the marks a printed rule leaves behind are not
- * words. This is the cleanup that keeps them out of the Word file, and it is safe for PDF text too:
- * a run of three or more separators never appears inside a sentence.
+ * Minimal decorator cleanup safe for clean PDF text layers (both Unicode and repaired Bijoy):
+ * collapses long repeated separator runs (4+ dots/dashes/underscores) without touching real
+ * numbers (phone numbers, memo numbers), copyright marks, ellipses (...), or English acronyms.
+ */
+function stripPdfDecorators(raw: string): string {
+  return raw
+    .replace(/(?:\s*[-–—_+=~*•·.]{4,}\s*)+/g, " ")
+    .replace(/\s+([।,;:])/g, "$1")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+}
+
+/**
+ * Dotted fill-in leaders ("........" or "-------") and the marks a printed rule leaves behind in
+ * OCR output are not words. This runs on OCR lines, leaving real phone/memo numbers and uppercase
+ * acronyms intact while dropping repeated-dot/dash OCR crumbs.
  */
 export function stripLeaders(raw: string): string {
   const text = raw
-    .replace(/(?:\s*[-–—_+=~*•·.]{3,}\s*)+/g, " ")
-    .replace(/[©®]/g, "•")
+    .replace(/(?:\s*[-–—_+=~*•·.]{4,}\s*)+/g, " ")
+    .replace(/^\s*[©®]\s*/g, "• ")
     .replace(/\s+([।,;:])/g, "$1")
     .replace(/[ \t]{2,}/g, " ")
     .trim()
-    // A dotted leader that ended in a ring of digits or dashes leaves a tail no sentence ends in.
-    // Four digits are a year ("ঢাকা; ২০২৬"), so only a longer run is treated as a leftover.
-    .replace(/[,:;\s–—-]*[০-৯0-9]{5,}[০-৯0-9\s,;:.–—_-]*$/u, "")
+    // A dotted leader that OCR reads as repeated identical digits (e.g. 00000, 22222) or 2+ digits with multiple dashes.
+    .replace(/[,:;\s–—-]*([০-৯0-9])\1{4,}[০-৯0-9\s,;:.–—_-]*$/u, "")
     .replace(/[,:;\s–—-]*[০-৯0-9]{2,}\s*[-\u2013\u2014:;,.]{2,}[০-৯0-9:;,.\s–—_-]*$/u, "")
     // A leader re-read again and again as one short token ("তত তত তত", "eee ee eee") is the same
     // leftover, whether it trails the line or ends it after a word.
     .replace(/(?:\s+([^\s]{1,4})(?:\s+\1){2,})[\s;.,:]*$/u, "")
     // A leader can also repeat one Bengali glyph at growing lengths ("ত তত ততততত তত").
     .replace(/(?:\s+([\u0980-\u09FF])\1{0,9}){3,}[\s;.,:!?।]*$/u, "")
-    // The rest of a leader can come back as digit/letter crumbs after the last Bengali word.
-    .replace(/,\s*(?:(?:[০-৯]{5,}|[০-৯]{1,4}[\u0980-\u09FF০-৯]{1,3})\s*)+$/u, (tail) =>
+    // The rest of a leader can come back as repeated-digit/letter crumbs after the last Bengali word.
+    .replace(/,\s*(?:(?:([০-৯])\1{4,}|[০-৯]{1,4}[\u0980-\u09FF০-৯]{1,3})\s*)+$/u, (tail) =>
       /[\u0980-\u09FF]/.test(tail.replace(/[০-৯]/g, "")) ? "," : tail,
     )
-    // And a short Latin crumb ("whole", "eee") is the same kind of leftover when the line is Bengali.
-    .replace(/(?<=[\u0980-\u09FF][\u0980-\u09FF\s,;:।]{15,})\s+[A-Za-z]{1,3}(?:\s+[A-Za-z]{1,3}){0,2}$/u, "")
+    // Lowercase short Latin crumbs ("eee", "ee") after a long Bengali line are leader noise; keep uppercase acronyms like PDF/BD.
+    .replace(/(?<=[\u0980-\u09FF][\u0980-\u09FF\s,;:।]{15,})\s+[a-z]{1,3}(?:\s+[a-z]{1,3}){0,2}$/u, "")
     .replace(/^(\s*[০-৯0-9]{1,2}\s*[.)])\s*[.,;:।]+\s*/u, "$1 ")
     .replace(/\s*[+|_~^*=<>]+$/u, "")
     .replace(/[ \t]{2,}/g, " ")
@@ -112,20 +124,17 @@ export function stripLeaders(raw: string): string {
 }
 
 /**
- * A Bengali line whose tail is nothing but Latin crumbs and digit-dash runs ("... কো-অর্ডিনেটর,
+ * A Bengali line whose tail is nothing but lowercase Latin crumbs and digit-dash runs ("... কো-অর্ডিনেটর,
  * 22-22-22 eee ee eees;") has picked up the leader beside its words, not a word of its own.
  */
 function stripTrailingLatinCrumb(text: string): string {
   if (!/[\u0980-\u09FF]/.test(text)) return text;
-  // The tail can mix Latin and Bengali crumbs ("2222-222 - ত তত ততততত তত"), so both are accepted.
-  // Every token must be separated by whitespace or punctuation, so a real ending word is never
-  // chopped into pieces of its own letters.
   const match =
-    /(?<=[\u0980-\u09FF])[\s,;:.\-–—_!?।]*(?:[A-Za-z]{1,4}|[0-9০-৯]{1,4})(?:[\s,;:.\-–—_!?।]+(?:[A-Za-z]{1,4}|[0-9০-৯]{1,4}|[\u0980-\u09FF]{1,3}))*[\s,;:.\-–—_!?।]*$/u.exec(text);
+    /(?<=[\u0980-\u09FF])[\s,;:.\-–—_!?।]*(?:[a-z]{1,4}|[0-9০-৯]{1,4})(?:[\s,;:.\-–—_!?।]+(?:[a-z]{1,4}|[0-9০-৯]{1,4}|[\u0980-\u09FF]{1,3}))*[\s,;:.\-–—_!?।]*$/u.exec(text);
   if (!match) return text;
-  const words = match[0].match(/[A-Za-z]{2,}/g) ?? [];
+  const words = match[0].match(/[a-z]{2,}/g) ?? [];
   const shortBengali = match[0].match(/[\u0980-\u09FF]{1,3}/g)?.length ?? 0;
-  const hasDigitRun = /\d{2}[-–—.]\d{2}/.test(match[0]);
+  const hasDigitRun = /(\d)\1[-–—.](\d)\2/.test(match[0]);
   if (!hasDigitRun && words.length < 2 && shortBengali < 3) return text;
   const lead = /^[\s]*([,;:])/.exec(match[0])?.[1] ?? "";
   return `${text.slice(0, match.index).trimEnd()}${lead}`;
@@ -141,7 +150,7 @@ export function normalizeUnicodeText(raw: string): string {
     .normalize("NFC")
     .trim()
     .split("\n")
-    .map(stripLeaders)
+    .map(stripPdfDecorators)
     .join("\n");
 }
 
@@ -185,7 +194,7 @@ export function analyzeText(raw: string): AnalyzedText {
   // already corruption, and a re-read recovers them.
   const residueHeavy = residue >= 3 && residue / Math.max(1, words) >= 0.008;
 
-  if (bengali >= 6 && bengali >= latin * 0.25 && !residueHeavy) {
+  if (bengali >= 6 && (bengali >= latin * 0.25 || markers < 3) && !residueHeavy) {
     return { text: normalizeUnicodeText(raw), source: "unicode", quality: "clean", repaired: false };
   }
 

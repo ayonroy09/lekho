@@ -1,7 +1,7 @@
 import type { PageQuality, TextSource } from "@/lib/types";
-import { analyzeText, normalizeUnicodeText } from "./text";
+import { analyzeText, convertMixedBijoy, normalizeUnicodeText } from "./text";
 import { scoreBengali } from "./bengali";
-import { convertBijoy } from "./bijoy";
+import { classifyScript, hasBengaliUnicode, isAnsiFont, isLatinFont, isUnicodeBengaliFont } from "./classify";
 import { loadPdfjs } from "./pdfjs";
 import type { DetectedTable } from "./rules";
 
@@ -14,6 +14,8 @@ export type TextSpan = {
   y: number;
   size: number;
   bold: boolean;
+  font?: string;
+  italic?: boolean;
 };
 
 export type Cell = { text: string; x0: number; x1: number };
@@ -79,9 +81,9 @@ export function countWords(text: string): number {
 
 /** Legacy Bijoy runs arrive one glyph per item, so a plausible advance is needed when widths are missing. */
 function advance(span: TextSpan): number {
+  if (Number.isFinite(span.width) && span.width > 0) return span.width;
   const glyphs = Math.max(1, span.text.length);
-  const floor = glyphs * span.size * 0.4;
-  return Number.isFinite(span.width) && span.width > floor ? span.width : floor;
+  return glyphs * span.size * 0.4;
 }
 
 /**
@@ -110,7 +112,51 @@ export function joinSpans(spans: TextSpan[], legacy = false): string {
 
 const looksLegacy = (text: string) => /[¡¢£¤¥¦§¨©ª«¬®¯°±²³´µ¶¸¹º»¼½¾¿]/.test(text);
 
-function splitCells(spans: TextSpan[], size: number, legacy = false): Cell[] {
+function isKeepAsIsSpan(span: TextSpan): boolean {
+  if (hasBengaliUnicode(span.text)) return true;
+  if (!span.font) return false;
+  if (isUnicodeBengaliFont(span.font)) return true;
+  if (isLatinFont(span.font)) {
+    return classifyScript(span.text, span.font).script !== "bijoy";
+  }
+  return false;
+}
+
+function convertSpansToText(spans: TextSpan[], legacy: boolean, repair: boolean): string {
+  if (!repair) return normalizeUnicodeText(joinSpans(spans, legacy));
+  const sorted = [...spans].sort((a, b) => a.x - b.x);
+  // Group contiguous spans by whether they should stay untouched (Unicode/Latin-font) or be Bijoy-repaired,
+  // preserving word spacing across group boundaries.
+  const segments: Array<{ keep: boolean; spans: TextSpan[] }> = [];
+  for (const span of sorted) {
+    if (!span.text) continue;
+    const keep = isKeepAsIsSpan(span);
+    const last = segments[segments.length - 1];
+    if (last && last.keep === keep) last.spans.push(span);
+    else segments.push({ keep, spans: [span] });
+  }
+  const wordGap = legacy ? 0.62 : 0.22;
+  let out = "";
+  let prevEnd: number | null = null;
+  let prevSize = 0;
+  for (const segment of segments) {
+    const first = segment.spans[0];
+    if (prevEnd !== null && first) {
+      const size = Math.min(first.size, prevSize || first.size) || first.size;
+      if (first.x - prevEnd > size * wordGap && !/\s$/.test(out)) out += " ";
+    }
+    const raw = joinSpans(segment.spans, segment.keep ? false : legacy);
+    out += segment.keep ? raw : convertMixedBijoy(raw).text;
+    const tail = segment.spans[segment.spans.length - 1];
+    if (tail) {
+      prevEnd = tail.x + advance(tail);
+      prevSize = tail.size;
+    }
+  }
+  return normalizeUnicodeText(out);
+}
+
+function splitCells(spans: TextSpan[], size: number, legacy = false): Array<Cell & { spans: TextSpan[] }> {
   const sorted = [...spans].sort((a, b) => a.x - b.x);
   const groups: TextSpan[][] = [];
   let current: TextSpan[] = [];
@@ -129,7 +175,7 @@ function splitCells(spans: TextSpan[], size: number, legacy = false): Cell[] {
     .map((group) => {
       const x0 = Math.min(...group.map((span) => span.x));
       const x1 = Math.max(...group.map((span) => span.x + advance(span)));
-      return { text: joinSpans(group, legacy), x0, x1 };
+      return { text: joinSpans(group, legacy), x0, x1, spans: group };
     })
     .filter((cell) => cell.text.length > 0);
 }
@@ -138,9 +184,9 @@ export function toSpans(items: PdfItem[], styles: PdfTextContent["styles"]): Tex
   const spans: TextSpan[] = [];
   for (const item of items) {
     if (!item.str || !item.str.trim()) continue;
-    const [, b, c, d, e, f] = item.transform;
-    if (Math.abs(b) > 0.01 || Math.abs(c) > 0.01) continue;
-    const size = Math.hypot(c, d) || item.height || 10;
+    const [a, b, c, d, e, f] = item.transform;
+    if (Math.abs(b) > 0.01) continue;
+    const size = Math.abs(d) || Math.hypot(a, b) || item.height || 10;
     const family = styles[item.fontName]?.fontFamily ?? "";
     spans.push({
       text: item.str,
@@ -149,6 +195,8 @@ export function toSpans(items: PdfItem[], styles: PdfTextContent["styles"]): Tex
       y: f,
       size,
       bold: /bold|black|heavy|semibold/i.test(family),
+      font: family || undefined,
+      italic: /italic|oblique/i.test(family) || Math.abs(c) > size * 0.05,
     });
   }
   return spans;
@@ -158,9 +206,25 @@ export function toSpans(items: PdfItem[], styles: PdfTextContent["styles"]): Tex
 export function pageIsLegacy(spans: TextSpan[], sourceMode: "auto" | "unicode" | "bijoy"): boolean {
   if (sourceMode === "bijoy") return true;
   if (sourceMode === "unicode") return false;
-  const probe = [...spans].sort((left, right) => right.y - left.y || left.x - right.x).map((span) => span.text).join("");
-  if (looksLegacy(probe)) return true;
-  return analyzeText(probe).source === "bijoy";
+  if (spans.some((span) => span.font && isAnsiFont(span.font))) return true;
+  const sorted = [...spans].sort((left, right) => right.y - left.y || left.x - right.x);
+  const probe = sorted.map((span) => span.text).join("");
+  const bengaliCount = (probe.match(/[\u0980-\u09FF]/g) ?? []).length;
+  const legacyCount = (probe.match(/[¡¢£¤¥¦§¨©ª«¬®¯°±²³´µ¶¸¹º»¼½¾¿]/g) ?? []).length;
+  // A Unicode Bengali page with a copyright mark (©), degree sign (°), or math symbol (±) must never be mistaken for Bijoy.
+  if (bengaliCount >= 6 && legacyCount < Math.max(3, bengaliCount * 0.2)) return false;
+  if (looksLegacy(probe) && bengaliCount < 6) return true;
+  // Space-separated probe across row/word gaps so English prose checks work properly.
+  let spaced = "";
+  let prev: TextSpan | null = null;
+  for (const span of sorted) {
+    if (prev && (Math.abs(span.y - prev.y) > Math.max(2, prev.size * 0.45) || span.x - (prev.x + advance(prev)) > prev.size * 0.6)) {
+      spaced += Math.abs(span.y - prev.y) > Math.max(2, prev.size * 0.45) ? "\n" : " ";
+    }
+    spaced += span.text;
+    prev = span;
+  }
+  return analyzeText(spaced).source === "bijoy";
 }
 
 export function groupRows(input: TextSpan[], legacy: boolean): TextLine[] {
@@ -231,27 +295,33 @@ export async function extractPdf(
     const rawText = lines.map((line) => line.text).join("\n");
     const analyzed = analyzeText(rawText);
     const repair = legacy;
-    const convert = (text: string) => (repair ? convertBijoy(text) : text);
 
     const cleaned = lines
       .map((line) => {
-        const text = normalizeUnicodeText(convert(line.text));
-        const cells = line.cells.map((cell) => ({ ...cell, text: normalizeUnicodeText(convert(cell.text)) }));
+        const text = convertSpansToText(line.spans, legacy, repair);
+        const cells = splitCells(line.spans, line.size, legacy).map((cell) => ({
+          x0: cell.x0,
+          x1: cell.x1,
+          text: convertSpansToText(cell.spans, legacy, repair),
+        }));
         return { ...line, text, cells };
       })
       .filter((line) => line.text.length > 0);
 
-    const longLines = cleaned.filter((line) => line.text.length >= 24);
+    const proseLines = cleaned.filter((line) => line.text.length >= 24 && line.cells.length <= 1);
     const standardLeft = 56;
     const standardRight = width - 56;
-    const useColumn = longLines.length >= 1;
-    const left = useColumn ? Math.min(...longLines.map((line) => line.x0)) : standardLeft;
-    const right = useColumn ? Math.max(...longLines.map((line) => line.x1)) : standardRight;
-    const alignLeft = useColumn ? left : standardLeft;
-    const alignRight = useColumn ? right : standardRight;
+    const useColumn = proseLines.length >= 3;
+    const left = proseLines.length >= 1 ? Math.min(...proseLines.map((line) => line.x0)) : standardLeft;
+    const right = useColumn
+      ? Math.max(...proseLines.map((line) => line.x1))
+      : Math.max(standardRight, proseLines.length ? Math.max(...proseLines.map((line) => line.x1)) : standardRight);
+    const alignLeft = left;
+    const alignRight = useColumn ? right : Math.max(right, width - alignLeft);
     const contentWidth = Math.max(1, alignRight - alignLeft);
 
     const finalLines = cleaned.filter((line) => {
+      if (/^[0-9০-৯]{1,2}[./-][0-9০-৯]{1,2}[./-][0-9০-৯]{2,4}$/.test(line.text)) return true;
       const digitsOnly = /^[০-৯0-9পৃষ্ঠাঃ:\s.-]{1,16}$/.test(line.text);
       const nearEdge = line.y < height * 0.08 || line.y > height * 0.92;
       return !(digitsOnly && nearEdge && /\d|[০-৯]/.test(line.text));
