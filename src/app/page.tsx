@@ -47,7 +47,7 @@ const GROUPS: Group[] = [
     tools: [
       { name: "ফোনেটিক টাইপিং", detail: "ami kemon acho → আমি কেমন আছো", href: "/tools/typing/" },
       { name: "বাংলা → রোমান", detail: "বাংলা লেখা ইংরেজি অক্ষরে", href: "/tools/roman/" },
-      { name: "শব্দমূল ও স্টপওয়ার্ড", detail: "পড়ছে → পড়া; বারবার আসা শব্দ", href: "/tools/stemmer/" },
+      { name: "শব্দমূল ও স্টপওয়ার্ড", detail: "মানুষেরা → মানুষ; বারবার আসা শব্দ", href: "/tools/stemmer/" },
     ],
   },
   {
