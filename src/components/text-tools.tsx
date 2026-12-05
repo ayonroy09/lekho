@@ -1,9 +1,11 @@
 "use client";
 
-import { useState } from "react";
-import { Languages, Loader2, Mic, MicOff, Sparkles, Volume2, VolumeX, Wrench } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Check, Copy, Languages, Loader2, Mic, MicOff, Sparkles, Volume2, VolumeX, Wrench } from "lucide-react";
+import { dictationSupported, startDictation, type Dictation } from "@/lib/dictation";
+import { pickVoice, speakText, speechSupported, stopSpeaking } from "@/lib/speech";
 import { applySafeFixes, checkText, textStats } from "@/lib/spelling";
-import { KEY_VARIABLE, PROXY_VARIABLE, TranslationError, translateText } from "@/lib/translate";
+import { TranslationError, translateText } from "@/lib/translate";
 
 type Tab = "check" | "speak" | "listen" | "translate";
 
@@ -13,6 +15,28 @@ const TABS: Array<{ id: Tab; label: string; icon: typeof Wrench }> = [
   { id: "listen", label: "বলে লিখুন", icon: Mic },
   { id: "translate", label: "অনুবাদ", icon: Languages },
 ];
+
+const RULE_LABELS: Record<string, string> = {
+  "pre-kar": "আগে বসা কার",
+  "vowel-sign": "অসম্পূর্ণ কার",
+  hasanta: "ঝুলে থাকা হসন্ত",
+  "zero-width": "অদৃশ্য চিহ্ন",
+  "mixed-script": "মিশ্র লিপি",
+  "repeated-letter": "অতিরিক্ত অক্ষর",
+  "repeated-word": "পুনরাবৃত্ত শব্দ",
+  "double-space": "একাধিক ফাঁকা",
+  "space-before-punctuation": "চিহ্নের আগে ফাঁকা",
+  "danda-spacing": "দাঁড়ির পর ফাঁকা",
+  "double-danda": "দুইবার দাঁড়ি",
+  "doubled-mark": "দুইবার যতিচিহ্ন",
+  "latin-full-stop": "ইংরেজি ফুলস্টপ",
+  "comma-spacing": "কমার পর ফাঁকা",
+  "numeric-date": "তারিখ বিন্যাস",
+  time: "সময় বিন্যাস",
+  "ascii-numeral": "ইংরেজি অঙ্ক",
+  lexicon: "বাংলা একাডেমি বানান",
+  suggestion: "সম্ভাব্য বানান",
+};
 
 export function TextTools({
   text,
@@ -30,90 +54,136 @@ export function TextTools({
   const [note, setNote] = useState<string | null>(null);
   const [edited, setEdited] = useState(text);
   const [translated, setTranslated] = useState<string>("");
-  const [engine, setEngine] = useState<"model" | "public" | null>(null);
+  const [copied, setCopied] = useState(false);
   const [direction, setDirection] = useState<"bn-en" | "en-bn">("bn-en");
   const [heard, setHeard] = useState<string>("");
+  const [interim, setInterim] = useState<string>("");
   const [speaking, setSpeaking] = useState(false);
+  const [voiceLabel, setVoiceLabel] = useState<string | null>(null);
+  const dictationRef = useRef<Dictation | null>(null);
+  const speechSignalRef = useRef<{ cancelled: boolean } | null>(null);
+
+  useEffect(() => {
+    if (!speechSupported()) return;
+    const syncVoice = () => {
+      const picked = pickVoice(window.speechSynthesis.getVoices());
+      setVoiceLabel(picked ? picked.label : null);
+    };
+    syncVoice();
+    window.speechSynthesis.addEventListener?.("voiceschanged", syncVoice);
+    return () => {
+      window.speechSynthesis.removeEventListener?.("voiceschanged", syncVoice);
+      if (speechSignalRef.current) speechSignalRef.current.cancelled = true;
+      stopSpeaking();
+      dictationRef.current?.stop();
+    };
+  }, []);
 
   const source = edited || text;
   const findings = checkText(source);
   const stats = textStats(source);
 
-  function speak() {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+  async function speak() {
+    if (!speechSupported()) {
       setNote("এই ব্রাউজারে ভয়েস পড়া নেই। Chrome, Edge বা Safari-তে চেষ্টা করুন।");
       return;
     }
     if (speaking) {
-      window.speechSynthesis.cancel();
+      if (speechSignalRef.current) speechSignalRef.current.cancelled = true;
+      stopSpeaking();
       setSpeaking(false);
       return;
     }
-    const utterance = new SpeechSynthesisUtterance(source.slice(0, 3000));
-    const voice = window.speechSynthesis.getVoices().find((item) => item.lang.toLowerCase().startsWith("bn"));
-    utterance.lang = voice?.lang ?? "bn-BD";
-    if (voice) utterance.voice = voice;
-    utterance.onend = () => setSpeaking(false);
-    utterance.onerror = () => {
-      setSpeaking(false);
-      setNote("এই ব্রাউজারে বাংলা ভয়েস নেই। ফোনের সেটিংসে বাংলা টেক্সট-টু-স্পিচ যোগ করুন।");
-    };
-    window.speechSynthesis.speak(utterance);
+    const clean = source.trim();
+    if (!clean) {
+      setNote("আগে কিছু বাংলা লেখা দিন।");
+      return;
+    }
+    const voice = pickVoice(window.speechSynthesis.getVoices());
+    if (!voice) {
+      setNote("এই ডিভাইসে বাংলা (bn-BD) ভয়েস নেই — সিস্টেম সেটিংসে বাংলা টেক্সট-টু-স্পিচ যোগ করুন।");
+      return;
+    }
+    setVoiceLabel(voice.label);
+    setNote(null);
+    speechSignalRef.current = { cancelled: false };
     setSpeaking(true);
-    setNote(voice ? null : "সিস্টেমে বাংলা ভয়েস পাওয়া যায়নি — ব্রাউজারের ডিফল্ট ভয়েসে পড়া হচ্ছে।");
+    try {
+      await speakText(clean, { voice: voice.voice, signal: speechSignalRef.current });
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : "পড়ে শোনানো যায়নি।");
+    } finally {
+      setSpeaking(false);
+    }
   }
 
-  function listen() {
-    type SpeechCtor = new () => {
-      lang: string;
-      continuous: boolean;
-      interimResults: boolean;
-      onresult: (event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
-      onerror: () => void;
-      onend: () => void;
-      start: () => void;
-      stop: () => void;
-    };
-    const speechWindow = window as unknown as { SpeechRecognition?: SpeechCtor; webkitSpeechRecognition?: SpeechCtor };
-    const Recognition = speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition;
-    if (!Recognition) {
+  function toggleListen() {
+    if (working === "listen") {
+      dictationRef.current?.stop();
+      dictationRef.current = null;
+      setWorking(null);
+      setInterim("");
+      return;
+    }
+    if (!dictationSupported()) {
       setNote("এই ব্রাউজারে ভয়েস ইনপুট নেই (Chrome অথবা Edge দরকার)।");
       return;
     }
-    const recognition = new Recognition();
-    recognition.lang = "bn-BD";
-    recognition.continuous = false;
-    recognition.interimResults = false;
-    setWorking("listen");
-    recognition.onresult = (event) => {
-      const transcript = Array.from({ length: event.results.length }, (_, index) => event.results[index][0].transcript).join(" ");
-      setHeard((previous) => `${previous} ${transcript}`.trim());
-    };
-    recognition.onerror = () => setNote("মাইক্রোফোন ব্যবহার করা যায়নি। অনুমতি দিন, তারপর আবার চেষ্টা করুন।");
-    recognition.onend = () => setWorking(null);
-    recognition.start();
+    setNote(null);
+    try {
+      dictationRef.current = startDictation({
+        onFinal: (phrase) => {
+          setHeard((previous) => `${previous} ${phrase}`.trim());
+          setInterim("");
+        },
+        onInterim: setInterim,
+        onError: setNote,
+        onEnd: () => {
+          dictationRef.current = null;
+          setWorking(null);
+          setInterim("");
+        },
+      });
+      setWorking("listen");
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : "ডিকটেশন শুরু করা যায়নি।");
+    }
   }
 
   async function translate() {
     if (working === "translate") return;
+    if (!source.trim()) {
+      setNote("অনুবাদের জন্য কিছু লেখা দিন।");
+      return;
+    }
     setWorking("translate");
     setNote(null);
     setTranslated("");
     try {
       const result = await translateText({ text: source, direction });
       setTranslated(result.text);
-      setEngine(result.engine);
       setNote(result.hint);
     } catch (error) {
       setNote(
-        error instanceof TranslationError && error.missing
-          ? `${error.message} (${error.missing})`
+        error instanceof TranslationError
+          ? error.message
           : error instanceof Error
             ? error.message
             : "অনুবাদ ব্যর্থ হয়েছে।",
       );
     } finally {
       setWorking(null);
+    }
+  }
+
+  async function copyValue(value: string) {
+    if (!value) return;
+    try {
+      await navigator.clipboard?.writeText(value);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setNote("ক্লিপবোর্ডে কপি করা যায়নি।");
     }
   }
 
@@ -185,27 +255,38 @@ export function TextTools({
               <ul className="findings">
                 {findings.slice(0, 40).map((finding, index) => (
                   <li key={`${finding.rule}-${finding.index}-${index}`}>
-                    <b>{finding.rule}</b> — {finding.message}
+                    <b>{RULE_LABELS[finding.rule] ?? finding.rule}</b> — {finding.message}
                     <code>{finding.excerpt}</code>
                   </li>
                 ))}
               </ul>
             )}
           </div>
-          <button type="button" className="btn btn--quiet btn--small" onClick={() => setEdited(applySafeFixes(source))}>
-            <Wrench size={15} aria-hidden="true" /> নিরাপদ সংশোধন প্রয়োগ
-          </button>
+          <div className="docx-tool__actions">
+            <button type="button" className="btn btn--quiet btn--small" onClick={() => setEdited(applySafeFixes(source))}>
+              <Wrench size={15} aria-hidden="true" /> নিরাপদ সংশোধন প্রয়োগ
+            </button>
+            {source && (
+              <button type="button" className="btn btn--quiet btn--small" onClick={() => copyValue(source)}>
+                {copied ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
+                {copied ? "কপি হয়েছে" : "কপি করুন"}
+              </button>
+            )}
+          </div>
         </div>
       )}
 
       {tab === "speak" && (
         <div className="stack">
-          <p className="tools__hint">ব্রাউজারের নিজের ভয়েস দিয়ে পড়ে শোনায় — লেখা কোথাও যায় না।</p>
+          <p className="tools__hint">
+            ব্রাউজারের নিজের বাংলা ভয়েস দিয়ে পড়ে শোনায় — লেখা কোথাও যায় না।
+            {voiceLabel ? ` (${voiceLabel})` : ""}
+          </p>
           <button type="button" className="btn btn--primary btn--small" onClick={speak}>
             {speaking ? <VolumeX size={16} /> : <Volume2 size={16} />}
             {speaking ? "থামান" : "পড়ে শোনান"}
           </button>
-          <p className="tools__hint">{source.slice(0, 180)}…</p>
+          {source && <p className="tools__hint">{source.slice(0, 180)}{source.length > 180 ? "…" : ""}</p>}
         </div>
       )}
 
@@ -214,15 +295,26 @@ export function TextTools({
           <p className="tools__hint">
             মাইক্রোফোনে বাংলা বলুন, লেখা হয়ে যাবে। ভয়েস ইনপুট ব্রাউজার প্রস্তুতকারকের সার্ভিস ব্যবহার করে।
           </p>
-          <button type="button" className="btn btn--primary btn--small" onClick={listen} disabled={working === "listen"}>
-            {working === "listen" ? <Loader2 className="spin" size={16} /> : <Mic size={16} />}
-            {working === "listen" ? "শুনছি…" : "বলা শুরু করুন"}
+          <button type="button" className="btn btn--primary btn--small" onClick={toggleListen}>
+            {working === "listen" ? <MicOff size={16} /> : <Mic size={16} />}
+            {working === "listen" ? "শোনা বন্ধ করুন" : "বলা শুরু করুন"}
           </button>
+          {interim && <p className="tools__hint">{interim}…</p>}
           {heard && <textarea className="textarea" rows={4} value={heard} onChange={(event) => setHeard(event.target.value)} />}
           {heard && (
-            <button type="button" className="btn btn--quiet btn--small" onClick={() => setEdited(`${source}\n${heard}`)}>
-              লেখার শেষে যোগ করুন
-            </button>
+            <div className="docx-tool__actions">
+              <button
+                type="button"
+                className="btn btn--quiet btn--small"
+                onClick={() => setEdited(source ? `${source}\n${heard}` : heard)}
+              >
+                লেখার শেষে যোগ করুন
+              </button>
+              <button type="button" className="btn btn--quiet btn--small" onClick={() => copyValue(heard)}>
+                {copied ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
+                {copied ? "কপি হয়েছে" : "কপি করুন"}
+              </button>
+            </div>
           )}
         </div>
       )}
@@ -230,7 +322,7 @@ export function TextTools({
       {tab === "translate" && (
         <div className="stack">
           <p className="tools__hint">
-            অনুবাদ MyMemory সার্ভিসে যায় — শুধু এই বোতাম চাপলে, আর শুধু লেখাটুকু। বাকি সব ব্রাউজারেই থাকে।
+            “অনুবাদ করুন” চাপলে শুধু এই লেখাটুকু MyMemory-তে যায় — বাকি সব ব্রাউজারেই থাকে।
           </p>
           <div className="source-choice">
             <label htmlFor="direction">দিক</label>
@@ -250,10 +342,11 @@ export function TextTools({
           </button>
           {translated && (
             <>
-              <p className="tools__hint">
-                {engine === "model" ? "মডেল দিয়ে অনুবাদ" : `সর্বজনীন অনুবাদ (${PROXY_VARIABLE} নেই — চাবি ${KEY_VARIABLE} শুধু সার্ভারে)`}
-              </p>
-              <textarea className="textarea" rows={5} readOnly value={translated} />
+              <textarea className="textarea" rows={5} readOnly value={translated} aria-label="অনুবাদ" />
+              <button type="button" className="btn btn--quiet btn--small" onClick={() => copyValue(translated)}>
+                {copied ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
+                {copied ? "কপি হয়েছে" : "অনুবাদ কপি করুন"}
+              </button>
             </>
           )}
         </div>
@@ -261,15 +354,9 @@ export function TextTools({
 
       {tab === "check" && (
         <p className="tools__hint" style={{ marginTop: 10 }}>
-          নিয়মভিত্তিক যাচাই — অভিধান নয়। এখানে যা ধরা পড়ে তা ইউনিকোড বাংলায় বৈধ নয়, তাই এগুলো সত্যিই ভাঙা লেখা।
+          নিয়ম ও বাংলা একাডেমির তালিকাভিত্তিক যাচাই — সম্পূর্ণ আপনার ব্রাউজারে।
         </p>
       )}
-      {tab === "speak" && !("speechSynthesis" in (typeof window === "undefined" ? {} : window)) && (
-        <p className="tools__hint">এই ব্রাউজারে ভয়েস নেই।</p>
-      )}
-      <span hidden>
-        <MicOff size={1} />
-      </span>
     </div>
   );
 }
