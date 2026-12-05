@@ -46,6 +46,18 @@ describe("repeats and punctuation", () => {
   it("leaves a legitimate danda pair at the end of the text alone", () => {
     expect(rules("সমাপ্ত।।")).not.toContain("double-danda");
   });
+
+  it("does not flag a prefix match across adjacent words as repeated-word", () => {
+    expect(rules("কার কারখানা এটি")).not.toContain("repeated-word");
+  });
+
+  it("does not apply whole-word lexicon fixes inside inflected words", () => {
+    expect(rules("আমি খুজতে গেলাম")).not.toContain("lexicon");
+  });
+
+  it("catches orphaned vowel signs at word start", () => {
+    expect(rules("শুরুতে া আছে")).toContain("vowel-sign");
+  });
 });
 
 describe("numbers and dates", () => {

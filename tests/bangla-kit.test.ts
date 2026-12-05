@@ -27,13 +27,20 @@ describe("Avro-style transliteration", () => {
     expect(transliterate("khela")).toBe("খেলা");
     expect(transliterate("muRi")).toBe("মুড়ি");
     expect(transliterate("kemon acho")).toBe("কেমন আছো");
+    expect(transliterate("kemon acho?")).toBe("কেমন আছো?");
+    expect(transliterate("bhalo,")).toBe("ভালো,");
     expect(transliterate("bhalo")).toBe("ভালো");
+    expect(transliterate("spring")).not.toContain("\u200C");
+    expect(transliterate("Train")).toContain("ট্র");
+    expect(transliterate("2026e")).toBe("২০২৬এ");
   });
 });
 
 describe("ITRANS transliteration", () => {
   it("builds vowels, matras and conjuncts the ITRANS way", () => {
     expect(transliterateItrans("rAma")).toBe("রাম");
+    expect(transliterateItrans("rAm")).toBe("রাম");
+    expect(transliterateItrans("rAm, sItA")).toBe("রাম, সীতা");
     expect(transliterateItrans("saMskRRita")).toBe("সংস্কৃত");
     expect(transliterateItrans("j~nAna")).toBe("জ্ঞান");
     expect(transliterateItrans("kShetra")).toBe("ক্ষেত্র");
@@ -45,14 +52,22 @@ describe("Bengali to Roman", () => {
     expect(toBanglish("আমি বাংলা লিখি")).toBe("ami bangla likhi");
     expect(toBanglish("বাংলাদেশ")).toBe("bangladesh");
     expect(toBanglish("মুড়ি")).toBe("muRi");
+    expect(toBanglish("কলম")).toBe("kolom");
+    expect(toBanglish("কেমন")).toBe("kemon");
+    expect(toBanglish("সকাল")).toBe("sokal");
+    expect(toBanglish("করা")).toBe("kora");
   });
 });
 
 describe("Bengali stemmer", () => {
-  it("strips one inflection but not below three letters", () => {
+  it("strips inflections without mangling short root words", () => {
     expect(stem("মানুষের")).toBe("মানুষ");
+    expect(stem("মানুষেরা")).toBe("মানুষ");
     expect(stem("বইগুলো")).toBe("বই");
+    expect(stem("পড়ছে")).toBe("পড়");
     expect(stem("বই")).toBe("বই");
+    expect(stem("আমি")).toBe("আমি");
+    expect(stem("ভাই")).toBe("ভাই");
   });
 });
 

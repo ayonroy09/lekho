@@ -26,7 +26,8 @@ describe("PDF -> DOCX conversion", () => {
     expect(xml).toContain("সংযুক্ত অক্ষর: ক্ষ, জ্ঞ, ত্র, দ্ধ, ষ্ণ, হ্ম।");
     expect(xml).toMatch(/<w:tbl>/);
     expect(xml).toContain("রফিকুল ইসলাম");
-    expect(xml).toMatch(/w:cs="Hind Siliguri"/);
+    expect(xml).toContain("০১৭১১-২২৩৩৪৪");
+    expect(xml).toMatch(/w:ascii="Hind Siliguri"[^>]*w:cs="Hind Siliguri"/);
     expect(result.stats.pages).toBe(2);
     expect(result.stats.tables).toBeGreaterThanOrEqual(1);
     expect(result.source).toBe("unicode");
@@ -38,8 +39,13 @@ describe("PDF -> DOCX conversion", () => {
     const kinds = firstPage.blocks?.map((block) => block.kind);
     expect(kinds).toContain("heading");
     expect(kinds).toContain("table");
+    const subtitle = firstPage.blocks?.find(
+      (block) => block.kind === "heading" && block.text.includes("জাতীয় শোক দিবস"),
+    );
+    expect(subtitle && subtitle.kind === "heading" ? subtitle.align : "").toBe("left");
     const table = firstPage.blocks?.find((block) => block.kind === "table");
     expect(table && table.kind === "table" ? table.rows[0].join(" ") : "").toContain("নাম");
+    expect(table && table.kind === "table" ? table.rows[1].join(" ") : "").toContain("০১৭১১-২২৩৩৪৪");
   });
 
   it("reports a page-level quality for every page", async () => {
