@@ -36,10 +36,6 @@ export default function CreditsPage() {
             <b>doclu</b> — স্টেপ-বাই-স্টেপ পাইপলাইন, পাতা-ভিত্তিক রিপোর্ট ও প্রুফ শিটের UI রেফারেন্স।{" "}
             <a href="https://doclu.com/" target="_blank" rel="noreferrer">doclu.com</a>
           </li>
-          <li>
-            <b>Gemini</b> — ব্যবহারকারীর অভিজ্ঞতায় উল্লিখিত ফরম্যাট-নির্বিশেষে রূপান্তরের মানদণ্ড। এখানে কোনো
-            মডেল-এপিআই ব্যবহৃত হয়নি।
-          </li>
         </ul>
 
         <h2>সরাসরি ব্যবহৃত কোড</h2>

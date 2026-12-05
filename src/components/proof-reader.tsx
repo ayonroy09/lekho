@@ -1,14 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AudioLines, Check, Download, Loader2, Mic, MicOff, Pause, Play, ScanSearch, Sparkles, X } from "lucide-react";
+import { AudioLines, Check, Loader2, Mic, MicOff, Pause, Play, ScanSearch, Sparkles, X } from "lucide-react";
 import { acceptIssue, acceptSafeIssues, dictateIntoPage, proofPages } from "@/lib/jobs";
 import { dictationSupported, startDictation, type Dictation } from "@/lib/dictation";
-import { saveBlob } from "@/lib/download";
 import type { Issue, IssueKind } from "@/lib/proofing";
 import type { JobRecord } from "@/lib/store";
 import { pickVoice, speakText, speechSupported, stopSpeaking } from "@/lib/speech";
-import { synthesize, TtsError } from "@/lib/tts";
 
 const KIND_LABEL: Record<IssueKind, string> = {
   orthography: "অক্ষর",
@@ -16,6 +14,28 @@ const KIND_LABEL: Record<IssueKind, string> = {
   punctuation: "যতিচিহ্ন",
   number: "সংখ্যা",
   repeat: "পুনরাবৃত্তি",
+};
+
+const RULE_LABEL: Record<string, string> = {
+  "pre-kar": "আগে বসা কার",
+  "vowel-sign": "অসম্পূর্ণ কার",
+  hasanta: "ঝুলে থাকা হসন্ত",
+  "zero-width": "অদৃশ্য চিহ্ন",
+  "mixed-script": "মিশ্র লিপি",
+  "repeated-letter": "অতিরিক্ত অক্ষর",
+  "repeated-word": "পুনরাবৃত্ত শব্দ",
+  "double-space": "একাধিক ফাঁকা",
+  "space-before-punctuation": "চিহ্নের আগে ফাঁকা",
+  "danda-spacing": "দাঁড়ির পর ফাঁকা",
+  "double-danda": "দুইবার দাঁড়ি",
+  "doubled-mark": "দুইবার যতিচিহ্ন",
+  "latin-full-stop": "ইংরেজি ফুলস্টপ",
+  "comma-spacing": "কমার পর ফাঁকা",
+  "numeric-date": "তারিখ বিন্যাস",
+  time: "সময় বিন্যাস",
+  "ascii-numeral": "ইংরেজি অঙ্ক",
+  lexicon: "বাংলা একাডেমি বানান",
+  suggestion: "সম্ভাব্য বানান",
 };
 
 const PREVIEW_LIMIT = 6000;
@@ -48,7 +68,6 @@ export function ProofReader({ job, onCorrected }: { job: JobRecord; onCorrected:
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [voiceName, setVoiceName] = useState<string | null>(null);
   const [voicesChecked, setVoicesChecked] = useState(false);
-  const [audioBusy, setAudioBusy] = useState(false);
   const [dictating, setDictating] = useState(false);
   const [interim, setInterim] = useState("");
   const dictation = useRef<Dictation | null>(null);
@@ -89,7 +108,7 @@ export function ProofReader({ job, onCorrected }: { job: JobRecord; onCorrected:
 
   async function readAloud() {
     if (!speechSupported()) {
-      setNote("এই ব্রাউজারে পড়ে শোনানোর সুবিধা নেই — অডিও নামানোর বোতাম ব্যবহার করুন।");
+      setNote("এই ব্রাউজারে পড়ে শোনানোর সুবিধা নেই।");
       return;
     }
     if (speaking) {
@@ -101,7 +120,7 @@ export function ProofReader({ job, onCorrected }: { job: JobRecord; onCorrected:
     }
     const choice = pickVoice(window.speechSynthesis.getVoices());
     if (!choice) {
-      setNote("এই ডিভাইসে বাংলা (bn-BD) ভয়েস নেই — ফোন/কম্পিউটারের সেটিংসে বাংলা ভয়েস যোগ করুন, অথবা “অডিও নামান” ব্যবহার করুন।");
+      setNote("এই ডিভাইসে বাংলা (bn-BD) ভয়েস নেই — ফোন বা কম্পিউটারের সেটিংসে বাংলা ভয়েস যোগ করুন।");
       return;
     }
     setVoiceName(choice.label);
@@ -153,25 +172,6 @@ export function ProofReader({ job, onCorrected }: { job: JobRecord; onCorrected:
       setDictating(true);
     } catch (error) {
       setNote(error instanceof Error ? error.message : "ডিকটেশন শুরু করা যায়নি।");
-    }
-  }
-
-  async function downloadAudio() {    setAudioBusy(true);
-    setNote(null);
-    try {
-      const blob = await synthesize(text);
-      saveBlob(blob, `${job.filename.replace(/\.pdf$/i, "")}.mp3`);
-      setNote("অডিও ফাইল (MP3) ডাউনলোড হয়েছে।");
-    } catch (error) {
-      setNote(
-        error instanceof TtsError && error.missing
-          ? `${error.message} (${error.missing})`
-          : error instanceof Error
-            ? error.message
-            : "অডিও তৈরি করা যায়নি।",
-      );
-    } finally {
-      setAudioBusy(false);
     }
   }
 
@@ -268,7 +268,7 @@ export function ProofReader({ job, onCorrected }: { job: JobRecord; onCorrected:
               <li key={key} className="proof__issue">
                 <div className="proof__issue-head">
                   <span className={`proof__kind proof__kind--${issue.kind}`}>{KIND_LABEL[issue.kind]}</span>
-                  <span className="proof__rule">{issue.rule}</span>
+                  <span className="proof__rule">{RULE_LABEL[issue.rule] ?? issue.rule}</span>
                 </div>
                 <p className="proof__message">{issue.message}</p>
                 <p className="proof__change">
@@ -328,9 +328,6 @@ export function ProofReader({ job, onCorrected }: { job: JobRecord; onCorrected:
         <button type="button" className="btn btn--quiet btn--small" onClick={readAloud}>
           {speaking ? <Pause size={15} /> : <Play size={15} />}
           {speaking ? "থামান" : "এই পাতা পড়ে শোনান"}
-        </button>
-        <button type="button" className="btn btn--quiet btn--small" onClick={downloadAudio} disabled={audioBusy}>
-          {audioBusy ? <Loader2 className="spin" size={15} /> : <Download size={15} />} অডিও নামান
         </button>
         <button
           type="button"

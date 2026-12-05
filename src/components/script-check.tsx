@@ -1,8 +1,9 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { convertBijoy } from "@/lib/conversion/bijoy";
+import { Check, Copy } from "lucide-react";
 import { classifyScript } from "@/lib/conversion/classify";
+import { convertMixedBijoy } from "@/lib/conversion/text";
 
 const SAMPLE = [
   "evsjv‡`k miKvi",
@@ -20,6 +21,7 @@ const LABELS: Record<string, string> = {
 
 export function ScriptCheck() {
   const [text, setText] = useState(SAMPLE);
+  const [copied, setCopied] = useState(false);
   const lines = useMemo(
     () =>
       text
@@ -30,7 +32,7 @@ export function ScriptCheck() {
           return {
             line,
             verdict,
-            converted: verdict.script === "bijoy" ? convertBijoy(line) : line,
+            converted: verdict.script === "bijoy" ? convertMixedBijoy(line).text : line,
           };
         }),
     [text],
@@ -39,7 +41,7 @@ export function ScriptCheck() {
     () =>
       text
         .split("\n")
-        .map((line) => (line.trim() && classifyScript(line).script === "bijoy" ? convertBijoy(line) : line))
+        .map((line) => (line.trim() && classifyScript(line).script === "bijoy" ? convertMixedBijoy(line).text : line))
         .join("\n"),
     [text],
   );
@@ -59,25 +61,43 @@ export function ScriptCheck() {
             key={`${index}-${item.line}`}
             style={{
               border: "1px solid var(--line)",
-              borderRadius: 12,
-              padding: "10px 12px",
-              background: "var(--paper)",
+              borderRadius: "var(--r-sm)",
+              padding: "12px 14px",
+              background: "var(--surface)",
             }}
           >
             <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "baseline" }}>
-              <span style={{ fontSize: ".8rem", color: "var(--muted)" }}>{LABELS[item.verdict.script]}</span>
+              <span className={`pill pill--${item.verdict.script === "bijoy" ? "converting" : item.verdict.script === "bengali" ? "ready" : "uploaded"}`}>
+                {LABELS[item.verdict.script]}
+              </span>
               <code style={{ fontSize: ".85rem" }}>{item.line}</code>
             </div>
             {item.verdict.script === "bijoy" && (
-              <p style={{ margin: "6px 0 0", fontSize: "1.05rem" }}>{item.converted}</p>
+              <p className="bangla-book" style={{ margin: "8px 0 0", fontSize: "1.05rem" }}>
+                {item.converted}
+              </p>
             )}
           </div>
         ))}
       </div>
       <div>
-        <p className="tools__hint" style={{ marginBottom: 6 }}>
-          Bijoy অংশটুকু বদলালে পুরো লেখা এমন দেখাবে:
-        </p>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+          <p className="tools__hint" style={{ margin: 0 }}>
+            Bijoy অংশটুকু বদলালে পুরো লেখা এমন দেখাবে:
+          </p>
+          <button
+            type="button"
+            className="btn btn--quiet btn--small"
+            onClick={() => {
+              navigator.clipboard?.writeText(converted);
+              setCopied(true);
+              setTimeout(() => setCopied(false), 1800);
+            }}
+          >
+            {copied ? <Check size={14} /> : <Copy size={14} />}
+            {copied ? "কপি হয়েছে" : "কপি করুন"}
+          </button>
+        </div>
         <textarea className="textarea" rows={5} readOnly value={converted} />
       </div>
     </div>

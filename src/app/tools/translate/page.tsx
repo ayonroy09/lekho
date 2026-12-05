@@ -11,7 +11,7 @@ export default function TranslatePage() {
   return (
     <ToolFrame
       title="অনুবাদ"
-      blurb="ছোট অনুচ্ছেদ, চিঠি বা সার্কুলারের লাইন — বাংলা থেকে ইংরেজি বা উল্টোদিকে। সার্ভারে মডেল না থাকলে সাধারণ অনুবাদকেই কাজ চালাবে।"
+      blurb="ছোট অনুচ্ছেদ, চিঠি বা সার্কুলারের লাইন — বাংলা থেকে ইংরেজি বা উল্টোদিকে। শুধু অনুবাদ চাপলেই লেখাটুকু MyMemory-তে যায়, কোনো অ্যাকাউন্ট লাগে না।"
     >
       <TextTools text="" filename="আপনার লেখা" only="translate" standalone />
     </ToolFrame>

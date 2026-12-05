@@ -24,7 +24,6 @@ const wordFixes: Array<[RegExp, string]> = [
   [/তারিখ\?/g, "তারিখ:"],
   [/\bPDS-aa\b/gi, "PDS-এর"],
   [/\)\s*-\s*aa\b/gi, ")-এর"],
-  [/\b209-এর\b/g, "PDS-এর"],
   // Same page, same table: the P of PDS comes back as a Bengali চ with a broken bracket.
   [/(?<!\p{L})চু\s*\)\s*9(?!\p{N})/gu, "PDS"],
   [/(?<!\p{L})সাটিফিকেট(?!\p{L})/gu, "সার্টিফিকেট"],
@@ -96,7 +95,7 @@ function renumberLists(text: string): string {
 const junkToken = /\S+/g;
 
 function isSoot(token: string): boolean {
-  if (token === "•") return false;
+  if (token === "•" || /^[+\-–—=/&%]$/.test(token)) return false;
   return !/[\p{L}\p{N}@]/u.test(token);
 }
 

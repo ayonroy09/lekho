@@ -29,7 +29,9 @@ const TWO_CHAR = [
   "OI", "OU", "kh", "gh", "Ng", "ch", "jh", "NG", "Th", "Dh", "th", "dh", "ph",
   "bh", "sh", "Sh", "Rh", "kk", "kT", "kw", "km", "ky", "kr", "kl", "kx", "ks",
   "gN", "dn", "gn", "gw", "gm", "gy", "gr", "gl", "cc", "Kh", "Gh", "Ch", "Jh",
-  "Ph", "Bh", "cr", "ND", "Dr", "Cr",
+  "Ph", "Bh", "cr", "Cr", "Tr", "Dz", "ND", "Dr", "cZ", "dZ", "gZ", "hZ", "jZ",
+  "kZ", "lZ", "mZ", "nZ", "pZ", "rZ", "sZ", "SZ", "tZ", "TZ", "vZ", "zZ", "bZ",
+  "NZ",
 ];
 
 const THREE_CHAR = [
@@ -42,16 +44,18 @@ const THREE_CHAR = [
   "dhy", "dhm", "dhw", "dhn", "dgh", "thr", "thy", "thw", "tmy", "tth", "ttw",
   "NGj", "nch", "kkh", "kxw", "kxN", "kxm", "kxy", "khy", "khr", "gdh", "gny",
   "ghy", "ghr", "Ngk", "nk", "nky", "Ngg", "Ngm", "cch", "nDr", "NDr", "dvr",
-  "chr", "gru", "grU", "lTr",
+  "chr", "gru", "grU", "lTr", "cNG", "jNG", "kxZ", "khZ", "gnZ", "ghZ", "nkZ",
+  "DhZ", "NDZ", "tmZ", "thZ", "dhZ", "ntZ", "ndZ", "bhZ", "shZ", "stZ",
 ];
 
 const FOUR_CHAR = [
   "hrri", "sthy", "Shkr", "Shph", "Shpr", "ShTh", "ShTr", "ShTy", "rrkhy",
   "rrky", "rrkh", "shch", "mbhr", "ndhr", "ndhy", "NGch", "kkhw", "kkhN",
   "kkhm", "kkhy", "Ngky", "Ngkx", "Ngkh", "Nggy", "Nggh", "cchw", "cchr", "dbhr",
+  "kkhZ", "NgkZ", "NggZ", "ndhZ", "rrkZ", "ShTZ", "sthZ",
 ];
 
-const FIVE_CHAR = ["ShThy", "Ngkkh", "Ngghy", "Ngghr"];
+const FIVE_CHAR = ["ShThy", "Ngkkh", "Ngghy", "Ngghr", "NgghZ", "rrkhZ", "ShThZ"];
 
 const SHOROBORNO: Record<string, string> = {
   rri: "ঋ", ee: "ঈ", oo: "উ", OI: "ঐ", OU: "ঔ", o: "অ", i: "ই", I: "ঈ",
@@ -77,7 +81,7 @@ const BYANJON: Record<string, string> = {
 };
 
 const JUKTO: Record<string, string> = {
-  spr: "স্প্র‌", rr: "র্", kk: "ক্ক", ngo: "ঙ্গ", kT: "ক্ট", kt: "ক্ত",
+  spr: "স্প্র", rr: "র্", kk: "ক্ক", ngo: "ঙ্গ", kT: "ক্ট", kt: "ক্ত",
   ktr: "ক্ত্র", kTr: "ক্ট্র", kw: "ক্ব", km: "ক্ম", ky: "ক্য", kZ: "ক্য",
   kr: "ক্র", kl: "ক্ল", kkh: "ক্ষ", kx: "ক্ষ", kkhw: "ক্ষ্ব", kxw: "ক্ষ্ব",
   kkhN: "ক্ষ্ণ", kxN: "ক্ষ্ণ", kkhm: "ক্ষ্ম", kxm: "ক্ষ্ম", kkhy: "ক্ষ্য",
@@ -140,8 +144,16 @@ const VOWEL_CHARS = new Set(
   ),
 );
 
+const NON_CONSONANT_BYANJON = new Set([
+  "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+  "০", "১", "২", "৩", "৪", "৫", "৬", "৭", "৮", "৯",
+  ":", "ঃ", "^", "ঁ", "ং", "্",
+]);
+
 const CONSONANT_CHARS = new Set(
-  [...Object.keys(BYANJON), ...Object.values(BYANJON)].filter((key) => [...key].length === 1),
+  [...Object.keys(BYANJON), ...Object.values(BYANJON)].filter(
+    (key) => [...key].length === 1 && !NON_CONSONANT_BYANJON.has(key),
+  ),
 );
 
 /** Vowels become independent letters after a vowel and kars after a consonant. A medial `o` is the
@@ -169,10 +181,10 @@ function changeVowel(text: string, vowel: string): string {
         // schwa: written, not pronounced
       } else if (vowel === "o" && afterVowel) {
         out += "ও";
-      } else if (afterVowel) {
-        out += SHOROBORNO[vowel];
-      } else {
+      } else if (afterConsonant) {
         out += KAR[vowel];
+      } else {
+        out += SHOROBORNO[vowel];
       }
     }
     index += vowel.length;
@@ -210,11 +222,17 @@ function convertWord(word: string): string {
   return text.split("o").join("");
 }
 
-/** Banglish (Roman) typing to Bengali: `ami` → আমি, `akkash` → আকাশ, `muRi` → মুড়ি. */
+/** Banglish (Roman) typing to Bengali: `ami` → আমি, `akkash` → আক্কাশ, `muRi` → মুড়ি. */
 export function transliterate(source: string): string {
   return source
     .split(/(\s+)/)
-    .map((part) => (part === "" || /^\s+$/.test(part) ? part : convertWord(part)))
+    .map((part) => {
+      if (part === "" || /^\s+$/.test(part)) return part;
+      const match = /^([^A-Za-z0-9:^]*)(.*?)([^A-Za-z0-9:^]*)$/.exec(part);
+      if (!match) return convertWord(part);
+      const [, lead, core, tail] = match;
+      return `${lead}${core ? convertWord(core) : ""}${tail}`;
+    })
     .join("");
 }
 
@@ -247,7 +265,7 @@ const ITRANS_MATRAS: Record<string, string> = {
 };
 
 const ITRANS_MARKS: Record<string, string> = {
-  ".n": "ং", ".m": "ং", M: "ং", H: "ঃ", ".N": "ঁ",
+  ".n": "ং", ".m": "ং", M: "ং", H: "ঃ", ".N": "ঁ", ".h": "্",
 };
 
 const ITRANS_TOKENS = [
@@ -277,7 +295,7 @@ export function transliterateItrans(source: string): string {
       if (next && ITRANS_MATRAS[next] !== undefined) {
         out += ITRANS_MATRAS[next];
         index += next.length;
-      } else {
+      } else if (next && ITRANS_CONSONANTS[next] !== undefined) {
         out += "্";
       }
       continue;
@@ -304,15 +322,32 @@ const BENGALI_TO_ROMAN: Record<string, string> = {
   "্": "", "ং": "ng", "ঃ": "h", "ঁ": "n", "।": ".",
 };
 
-/** Bengali to Roman letters, the reverse direction of the Avro engine above. */
+const BENGALI_CONSONANT_CHAR = /[\u0995-\u09B9\u09DC-\u09DF]/;
+const BENGALI_FOLLOWING_LETTER = /[\u0985-\u09B9\u09CE\u09DC-\u09DF]/;
+
+/** Bengali to Roman letters, keeping medial inherent 'o' vowels between consonants. */
 export function toBanglish(source: string): string {
   const composed = source
     .replace(/\u09a1\u09bc/g, "\u09dc")
     .replace(/\u09a2\u09bc/g, "\u09dd")
     .replace(/\u09af\u09bc/g, "\u09df");
-  return [...composed]
-    .map((char) => BENGALI_TO_ROMAN[char] ?? char)
-    .join("");
+  const chars = [...composed];
+  let out = "";
+  for (let index = 0; index < chars.length; index += 1) {
+    const char = chars[index];
+    const mapped = BENGALI_TO_ROMAN[char] ?? char;
+    out += mapped;
+    if (BENGALI_CONSONANT_CHAR.test(char)) {
+      const next = chars[index + 1] ?? "";
+      const prev = chars[index - 1] ?? "";
+      if (BENGALI_FOLLOWING_LETTER.test(next)) {
+        out += "o";
+      } else if (prev === "্" && char === "য" && !/[\u09BE-\u09CD\u09D7\u09E2\u09E3]/.test(next)) {
+        out += "o";
+      }
+    }
+  }
+  return out;
 }
 
 const SUFFIXES = [
@@ -330,6 +365,13 @@ const SUFFIXES = [
   "টি",
   "টার",
   "টা",
+  "খানা",
+  "খানি",
+  "ছেন",
+  "ছিল",
+  "ছি",
+  "ছে",
+  "েরা",
   "ের",
   "কে",
   "তে",
@@ -340,12 +382,16 @@ const SUFFIXES = [
   "র",
 ].sort((left, right) => right.length - left.length);
 
-/** Rule-based stemmer: strips one common inflection, never below two letters. */
+const BASE_LETTERS = /[\u0985-\u09B9\u09CE\u09DC-\u09DFA-Za-z0-9]/g;
+
+/** Rule-based stemmer: strips one common inflection, never leaving fewer than two base letters. */
 export function stem(word: string): string {
   for (const suffix of SUFFIXES) {
-    if (word.length - suffix.length >= 2 && word.endsWith(suffix)) {
-      return word.slice(0, word.length - suffix.length);
-    }
+    if (!word.endsWith(suffix)) continue;
+    const candidate = word.slice(0, word.length - suffix.length);
+    if (candidate.endsWith("্")) continue;
+    const baseCount = (candidate.match(BASE_LETTERS) ?? []).length;
+    if (baseCount >= 2) return candidate;
   }
   return word;
 }

@@ -89,7 +89,7 @@ export function Studio({ id }: { id: string }) {
                 <FileDown size={17} aria-hidden="true" /> .docx
               </button>
             )}
-            <Link className="btn btn--quiet" href="/library">
+            <Link className="btn btn--quiet" href="/library/">
               লাইব্রেরি
             </Link>
           </div>

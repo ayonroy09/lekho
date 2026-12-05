@@ -19,7 +19,7 @@ import { BENGALI_FAMILY, loadBengaliFonts } from "./fonts";
 import type { PageFigure } from "./figures";
 import type { Block } from "./layout";
 
-const FONT = { ascii: "Calibri", hAnsi: "Calibri", cs: BENGALI_FAMILY, hint: "cs" };
+const FONT = { ascii: BENGALI_FAMILY, hAnsi: BENGALI_FAMILY, cs: BENGALI_FAMILY, hint: "cs" };
 const INK = "14201F";
 const MUTED = "6B7168";
 const RULE = "D8CFC0";
@@ -71,6 +71,7 @@ export async function buildDocx(input: {
   const height = Math.round((first?.height ?? 842) * TWIPS);
   const left = Math.round(Math.min(90, Math.max(36, first?.left ?? 56)) * TWIPS);
   const right = Math.round(Math.min(90, Math.max(36, (first?.width ?? 595) - (first?.right ?? 539))) * TWIPS);
+  const printableWidth = Math.max(1440, width - left - right);
   const bodySize = (() => {
     const sizes: number[] = [];
     for (const blocks of input.blocksByPage) {
@@ -86,15 +87,24 @@ export async function buildDocx(input: {
   let figures = 0;
 
   input.blocksByPage.forEach((blocks, pageIndex) => {
-    if (pageIndex > 0) {
-      children.push(new Paragraph({ children: [new PageBreak()] }));
+    let needsPageBreak = pageIndex > 0;
+    const consumePageBreak = () => {
+      if (!needsPageBreak) return false;
+      needsPageBreak = false;
+      return true;
+    };
+    const ensurePageBreakParagraph = () => {
+      if (!needsPageBreak) return;
+      needsPageBreak = false;
+      children.push(new Paragraph({ spacing: { before: 0, after: 0, line: 20 }, children: [new PageBreak()] }));
       paragraphs += 1;
-    }
+    };
     const image = input.pageImages?.[pageIndex];
     if (image) {
       const scale = 96 / 72;
       children.push(
         new Paragraph({
+          pageBreakBefore: consumePageBreak(),
           alignment: AlignmentType.CENTER,
           spacing: { after: 160 },
           children: [
@@ -121,6 +131,7 @@ export async function buildDocx(input: {
         const scale = 96 / 72;
         children.push(
           new Paragraph({
+            pageBreakBefore: consumePageBreak(),
             alignment: AlignmentType.CENTER,
             spacing: { before: 120, after: 120 },
             children: [
@@ -144,6 +155,7 @@ export async function buildDocx(input: {
       if (block.kind === "heading") {
         children.push(
           new Paragraph({
+            pageBreakBefore: consumePageBreak(),
             alignment: alignment(block.align),
             outlineLevel: block.level === 1 ? 0 : 1,
             keepNext: true,
@@ -155,6 +167,7 @@ export async function buildDocx(input: {
       } else if (block.kind === "paragraph") {
         children.push(
           new Paragraph({
+            pageBreakBefore: consumePageBreak(),
             alignment: alignment(block.align),
             indent: block.indent > 6 ? { left: Math.round(block.indent * TWIPS) } : undefined,
             spacing: { after: 100, line: 300 },
@@ -163,15 +176,19 @@ export async function buildDocx(input: {
         );
         paragraphs += 1;
       } else {
+        ensurePageBreakParagraph();
         const columns = Math.max(...block.rows.map((row) => row.length));
-        const widths = block.widths.map((cellWidth) => Math.max(240, Math.round(cellWidth * TWIPS)));
+        const rawWidths = block.widths.map((cellWidth) => Math.max(240, Math.round(cellWidth * TWIPS)));
+        const totalWidth = rawWidths.reduce((sum, cellWidth) => sum + cellWidth, 0);
+        const fit = totalWidth > printableWidth ? printableWidth / totalWidth : 1;
+        const widths = rawWidths.map((cellWidth) => Math.max(240, Math.floor(cellWidth * fit)));
         const rowCount = block.rows.length;
         // A cell the form drew across two rows keeps its height in Word instead of leaving a blank twin.
-        const spanAt = new Map<string, { rowSpan: number; covered: boolean }>();
+        const spanAt = new Map<string, { rowSpan: number; colSpan: number; covered: boolean }>();
         for (const cell of block.spans ?? []) {
-          spanAt.set(`${cell.row}:${cell.col}`, { rowSpan: cell.rowSpan, covered: false });
+          spanAt.set(`${cell.row}:${cell.col}`, { rowSpan: cell.rowSpan, colSpan: cell.colSpan, covered: false });
           for (let extra = 1; extra < cell.rowSpan; extra += 1) {
-            spanAt.set(`${cell.row + extra}:${cell.col}`, { rowSpan: 1, covered: true });
+            spanAt.set(`${cell.row + extra}:${cell.col}`, { rowSpan: 1, colSpan: 1, covered: true });
           }
         }
         children.push(
@@ -186,8 +203,16 @@ export async function buildDocx(input: {
                     const text = row[columnIndex] ?? "";
                     const span = spanAt.get(`${rowIndex}:${columnIndex}`);
                     if (span?.covered) return null;
+                    const cellParagraphs = text.split("\n").map(
+                      (lineText) =>
+                        new Paragraph({
+                          spacing: { after: 0 },
+                          children: [run(lineText, block.size || bodySize, { bold: block.header && rowIndex === 0 })],
+                        }),
+                    );
                     return new TableCell({
                       rowSpan: span && span.rowSpan > 1 ? span.rowSpan : undefined,
+                      columnSpan: span && span.colSpan > 1 ? span.colSpan : undefined,
                       width: { size: widths[columnIndex] ?? 1200, type: WidthType.DXA },
                       borders: {
                         top: tableBorder,
@@ -197,12 +222,7 @@ export async function buildDocx(input: {
                       },
                       shading: block.header && rowIndex === 0 ? { fill: "F3EEE2" } : undefined,
                       margins: { top: 70, bottom: 70, left: 110, right: 110 },
-                      children: [
-                        new Paragraph({
-                          spacing: { after: 0 },
-                          children: [run(text, block.size || bodySize, { bold: block.header && rowIndex === 0 })],
-                        }),
-                      ],
+                      children: cellParagraphs,
                     });
                   }).filter((cell): cell is TableCell => cell !== null),
                 }),
@@ -216,6 +236,7 @@ export async function buildDocx(input: {
       }
     }
     flushFigures(-Infinity);
+    ensurePageBreakParagraph();
   });
 
   if (children.length === 0) {

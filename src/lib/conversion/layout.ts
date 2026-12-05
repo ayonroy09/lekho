@@ -153,7 +153,7 @@ export function buildBlocks(page: ExtractedPage): { blocks: Block[]; tables: num
         kind: "table",
         rows,
         widths,
-        header: rows.length >= 3 && averageCellLength <= 30,
+        header: rows.length >= 2 && averageCellLength <= 26,
         size: first.size,
         y: first.y,
       },

@@ -14,7 +14,7 @@ export default function NotFound() {
         <Link className="btn btn--primary" href="/">
           স্টুডিও
         </Link>
-        <Link className="btn btn--quiet" href="/library">
+        <Link className="btn btn--quiet" href="/library/">
           লাইব্রেরি
         </Link>
       </div>

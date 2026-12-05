@@ -41,7 +41,7 @@ export function ShareView() {
   return (
     <main className="share">
       <div className="share__bar">
-        <Link className="btn btn--quiet btn--small" href="/studio">
+        <Link className="btn btn--quiet btn--small" href="/studio/">
           লেখো স্টুডিও
         </Link>
         <button type="button" className="btn btn--quiet btn--small" onClick={() => window.print()}>

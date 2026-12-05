@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { joinSpans, type TextLine } from "@/lib/conversion/extract";
-import { analyzeText } from "@/lib/conversion/text";
+import { joinSpans, pageIsLegacy, toSpans, type TextLine } from "@/lib/conversion/extract";
+import { analyzeText, normalizeUnicodeText } from "@/lib/conversion/text";
 import { findGapBands, holeLines, LIST_ENTRY, mergeLines, needsLowerBand, preferMaskedLines, replaceEmailInLine } from "@/lib/conversion/ocr";
 
 const line = (text: string, y: number, size = 11): TextLine => ({
@@ -130,6 +130,28 @@ describe("joinSpans", () => {
   it("falls back to a plausible advance when the PDF reports zero width", () => {
     const spans = [span("সংবাদ", 100, 0), span("প্রতিবেদন", 138, 52)];
     expect(joinSpans(spans)).toBe("সংবাদ প্রতিবেদন");
+  });
+
+  it("keeps spaces between multi-code-unit Unicode Bengali words when PDF reports real width", () => {
+    const spans = [span("প্রতিষ্ঠান", 100, 38, 12), span("থেকে", 142, 22, 12)];
+    expect(joinSpans(spans)).toBe("প্রতিষ্ঠান থেকে");
+  });
+
+  it("keeps oblique/italic PDF spans and does not treat Unicode pages with © or ° as Bijoy", () => {
+    const spans = toSpans(
+      [
+        { str: "আজ তাপমাত্রা ৩৭° সেলসিয়াস © ২০২৬", transform: [12, 0, 2.5, 12, 60, 700], width: 180, height: 12, fontName: "F1" },
+      ],
+      { F1: { fontFamily: "Kalpurush" } },
+    );
+    expect(spans).toHaveLength(1);
+    expect(spans[0].italic).toBe(true);
+    expect(pageIsLegacy(spans, "auto")).toBe(false);
+  });
+
+  it("keeps mobile numbers and English acronyms intact in normalizeUnicodeText", () => {
+    expect(normalizeUnicodeText("রফিকুল ইসলাম সভাপতি ০১৭১১-২২৩৩৪৪")).toBe("রফিকুল ইসলাম সভাপতি ০১৭১১-২২৩৩৪৪");
+    expect(normalizeUnicodeText("আবেদনটি পাঠাতে হবে PDF")).toBe("আবেদনটি পাঠাতে হবে PDF");
   });
 });
 

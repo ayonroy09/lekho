@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Keyboard, ListFilter, Sigma, Type } from "lucide-react";
+import { Check, Copy, Keyboard, ListFilter, Sigma, Type } from "lucide-react";
 import {
   stem,
   stopwordCounts,
@@ -14,16 +14,18 @@ import {
 
 const panel: React.CSSProperties = {
   border: "1px solid var(--line)",
-  borderRadius: 14,
-  background: "var(--paper)",
-  padding: 16,
+  borderRadius: "var(--r-lg)",
+  background: "var(--surface)",
+  padding: 20,
   display: "grid",
-  gap: 10,
+  gap: 12,
+  boxShadow: "var(--shadow-1)",
 };
 
 export function TypingTool() {
   const [roman, setRoman] = useState("ami bangla likhi");
   const [scheme, setScheme] = useState<"avro" | "itrans">("avro");
+  const [copied, setCopied] = useState(false);
   const bengali = scheme === "avro" ? transliterate(roman) : transliterateItrans(roman);
   return (
     <div style={panel}>
@@ -32,7 +34,7 @@ export function TypingTool() {
       </label>
       <select
         aria-label="লেখার নিয়ম"
-        className="input"
+        className="select"
         value={scheme}
         onChange={(event) => setScheme(event.target.value === "itrans" ? "itrans" : "avro")}
       >
@@ -50,11 +52,20 @@ export function TypingTool() {
       <p className="tools__hint" style={{ margin: 0 }}>
         বাংলায়
       </p>
-      <output aria-live="polite" style={{ fontSize: "1.3rem", lineHeight: 1.7 }}>
+      <output className="bangla-book" aria-live="polite" style={{ fontSize: "1.35rem", lineHeight: 1.75 }}>
         {bengali || "…"}
       </output>
-      <button type="button" className="btn btn--quiet btn--small" onClick={() => navigator.clipboard?.writeText(bengali)}>
-        কপি করুন
+      <button
+        type="button"
+        className="btn btn--quiet btn--small"
+        onClick={() => {
+          navigator.clipboard?.writeText(bengali);
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1800);
+        }}
+      >
+        {copied ? <Check size={15} /> : <Copy size={15} />}
+        {copied ? "কপি হয়েছে" : "কপি করুন"}
       </button>
     </div>
   );
@@ -62,6 +73,8 @@ export function TypingTool() {
 
 export function RomanizerTool() {
   const [bengali, setBengali] = useState("আমি বাংলা লিখি");
+  const [copied, setCopied] = useState(false);
+  const roman = toBanglish(bengali);
   return (
     <div style={panel}>
       <label htmlFor="bengali-roman" style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 600 }}>
@@ -78,10 +91,19 @@ export function RomanizerTool() {
         রোমানে
       </p>
       <output aria-live="polite" style={{ fontSize: "1.3rem", lineHeight: 1.7 }}>
-        {toBanglish(bengali) || "…"}
+        {roman || "…"}
       </output>
-      <button type="button" className="btn btn--quiet btn--small" onClick={() => navigator.clipboard?.writeText(toBanglish(bengali))}>
-        কপি করুন
+      <button
+        type="button"
+        className="btn btn--quiet btn--small"
+        onClick={() => {
+          navigator.clipboard?.writeText(roman);
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1800);
+        }}
+      >
+        {copied ? <Check size={15} /> : <Copy size={15} />}
+        {copied ? "কপি হয়েছে" : "কপি করুন"}
       </button>
     </div>
   );
@@ -112,6 +134,8 @@ export function StemmerTool() {
 
 export function NumeralsTool() {
   const [numbers, setNumbers] = useState("২০২৬ সালে ১২টি বই, 7 September 2026");
+  const bangla = toBanglaDigits(numbers);
+  const ascii = toAsciiDigits(numbers);
   return (
     <div style={panel}>
       <label htmlFor="numeral-text" style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 600 }}>
@@ -119,11 +143,19 @@ export function NumeralsTool() {
       </label>
       <textarea id="numeral-text" className="textarea" rows={4} value={numbers} onChange={(event) => setNumbers(event.target.value)} />
       <p style={{ margin: 0 }}>
-        <span style={{ color: "var(--muted)" }}>বাংলা সংখ্যা:</span> {toBanglaDigits(numbers)}
+        <span style={{ color: "var(--muted)" }}>বাংলা সংখ্যা:</span> {bangla}
       </p>
       <p style={{ margin: 0 }}>
-        <span style={{ color: "var(--muted)" }}>ইংরেজি সংখ্যা:</span> {toAsciiDigits(numbers)}
+        <span style={{ color: "var(--muted)" }}>ইংরেজি সংখ্যা:</span> {ascii}
       </p>
+      <div className="docx-tool__actions">
+        <button type="button" className="btn btn--quiet btn--small" onClick={() => navigator.clipboard?.writeText(bangla)}>
+          <Copy size={14} /> বাংলা কপি
+        </button>
+        <button type="button" className="btn btn--quiet btn--small" onClick={() => navigator.clipboard?.writeText(ascii)}>
+          <Copy size={14} /> ইংরেজি কপি
+        </button>
+      </div>
     </div>
   );
 }

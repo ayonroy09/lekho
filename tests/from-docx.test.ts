@@ -67,4 +67,33 @@ describe("repairDocx", () => {
     expect(xml).toContain("বাধ্যতামূলক");
     expect(xml).not.toContain("eva¨Zvg~jK");
   });
+
+  it("does not duplicate xml:space attributes or break split Bijoy pre-kar runs", async () => {
+    const document = new Document({
+      sections: [
+        {
+          children: [
+            new Paragraph({
+              children: [
+                new TextRun({ text: " w", font: "SutonnyMJ" }),
+                new TextRun({ text: "K ", font: "SutonnyMJ" }),
+              ],
+            }),
+          ],
+        },
+      ],
+    });
+    const blob = await Packer.toBlob(document);
+    const result = await repairDocx(new Uint8Array(await blob.arrayBuffer()), "split.docx");
+    const xml = await documentXml(new Uint8Array(await result.blob.arrayBuffer()));
+    expect(xml).not.toMatch(/xml:space="preserve"[^>]*xml:space="preserve"/);
+    expect(xml).toContain("কি");
+    expect(xml).not.toContain("িক");
+  });
+
+  it("keeps Unicode .docx files with curly quotes untouched", async () => {
+    const result = await repairDocx(await docxWith("“বাংলা ভাষা” আমাদের গর্ব।"), "quotes.docx");
+    expect(result.source).toBe("unicode");
+    expect(result.changedRuns).toBe(0);
+  });
 });

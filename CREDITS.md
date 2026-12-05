@@ -9,12 +9,11 @@ every debt. The in-app credits page (`src/app/credits/page.tsx`) carries the sam
   goal, ANSI repair and side-by-side comparison workflow. No source code is included; the name is
   credited as a reference product.
 - **Kagoj.ai** — Government of Bangladesh / Bangla.gov.bd (<https://kagoj.ai/>): OCR, text-to-speech,
-  speech-to-text, translation and downloadable editable output. The long-term feature ambition.
+  speech-to-text, translation and downloadable editable output.
 - **Shothik** (spelling/grammar), **Borno OCR**, **Kotha** (speech-to-text), **Uccaron** (text-to-speech) —
-  Bangla.gov.bd language tools; referenced for Phase 2–4 scope.
+  Bangla.gov.bd language tools referenced for scope.
 - **doclu** (<https://doclu.com/>) — UI reference for a step-based conversion pipeline, per-page report
   and the proof sheet.
-- **Gemini** — the user's benchmark for format-agnostic conversion quality. No model API is used.
 
 ## Code used directly
 
@@ -33,8 +32,8 @@ Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
 in the Software without restriction, including without limitation the rights
 to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+copies of the Software, and to permit persons to whom the Software is furnished
+to do so, subject to the following conditions:
 
 The above copyright notice and this permission notice shall be included in all
 copies or substantial portions of the Software.
@@ -55,7 +54,7 @@ by Aniruddha Adhikary (<https://github.com/banglakit/converter>), with its bigra
 (`src/lib/conversion/data/bijoy-llr.ts`), English wordlist (`data/english-words.ts`) and golden
 conversion vectors used in `tests/bijoy.test.ts`. MIT notice: Copyright (c) 2025 Aniruddha Adhikary;
 permission is granted, free of charge, to use, copy, modify, merge, publish, distribute, sublicense
-and/or sell copies, provided this notice is included. THE SOFTWARE IS PROVIDED "AS IS".
+and/or sell copies, provided this notice is included. THE SOFTWARE SOFTWARE IS PROVIDED "AS IS".
 
 ### bnbphoneticparser — MIT
 
@@ -71,13 +70,6 @@ The ITRANS → Bengali scheme in `src/lib/bangla-kit.ts` (`transliterateItrans`)
 **banglascriptbot** by Joy Bose (<https://github.com/joyboseroy/banglascriptbot>) hands to
 indic-transliteration. MIT, Copyright (c) 2025 Joy; same terms as above.
 
-### Evaluated, not copied
-
-- **shehabic/LanguageTools** — Bijoy → Unicode converter (AGPL-3.0). Its map conflicts with the
-  SutonnyMJ/PDF-tuned ansibangla map this project already ships, so no code was taken.
-- **rafiul254/AI_Power-Banglish-keyboard** — its conversion is a call to a hosted LLM with a
-  user-supplied key, not a local table, so nothing could be ported offline.
-
 ### Runtime libraries
 
 - **PDF.js** (Mozilla) — Apache License 2.0. PDF text-layer extraction and in-browser page rendering.
@@ -85,12 +77,9 @@ indic-transliteration. MIT, Copyright (c) 2025 Joy; same terms as above.
 - **Next.js** and **React** — MIT.
 - **Tailwind CSS** — MIT.
 - **Lucide** icons — ISC.
-- **Node.js built-in SQLite (`node:sqlite`)** — Node.js, MIT.
 - **Zod** — MIT.
 - **Vitest** — MIT.
-- **JSZip** — MIT (test inspection and DOCX packaging support).
-- **pdf-lib** was used only to attempt fixture generation during development and is no longer a dependency;
-  fixtures are generated with PyMuPDF.
+- **JSZip** — MIT (DOCX packaging/repair and EPUB export).
 
 ### Fonts
 
