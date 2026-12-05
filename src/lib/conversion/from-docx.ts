@@ -1,7 +1,7 @@
 import JSZip from "jszip";
 import { scoreBengali } from "./bengali";
 import { convertBijoy } from "./bijoy";
-import { classifyScript, runFontHint } from "./classify";
+import { classifyScript, hasBengaliUnicode, isAnsiFont, runFontHint } from "./classify";
 import { analyzeText } from "./text";
 
 /**
@@ -21,7 +21,7 @@ export type DocxRepair = {
 };
 
 const TEXT_PART = /^word\/(document|header\d*|footer\d*|footnotes|endnotes)\.xml$/;
-const HAS_LEGACY_MARKER = /[¡¢£¤¥¦§¨©ª«¬®¯°±²³´µ¶·¸¹º»¼½¾¿‡†’‘“”]/;
+const HAS_LEGACY_MARKER = /[¡¢£¤¥¦§¨©ª«¬®¯°±²³´µ¶·¸¹º»¼½¾¿‡†]/;
 const BENGALI_FONT = "Hind Siliguri";
 
 function decodeXml(text: string): string {
@@ -48,9 +48,8 @@ function ensureBengaliFont(runXml: string): string {
   const properties = runXml.match(/<w:rPr>([\s\S]*?)<\/w:rPr>/);
   if (!properties) return runXml.replace(/(<w:r(?:\s[^>]*)?>)/, `$1<w:rPr>${font}</w:rPr>`);
   const body = properties[1];
-  const next = /<w:rFonts\b[^>]*\/>/.test(body)
-    ? body.replace(/<w:rFonts\b[^>]*\/>/, `<w:rFonts w:ascii="${BENGALI_FONT}" w:hAnsi="${BENGALI_FONT}" w:cs="${BENGALI_FONT}" w:hint="cs"/>`)
-    : `${font}${body}`;
+  const fontPattern = /<w:rFonts\b[^>]*(?:\/>|>[\s\S]*?<\/w:rFonts>)/;
+  const next = fontPattern.test(body) ? body.replace(fontPattern, font) : `${font}${body}`;
   return runXml.replace(/<w:rPr>[\s\S]*?<\/w:rPr>/, `<w:rPr>${next}</w:rPr>`);
 }
 
@@ -63,27 +62,89 @@ function isLegacyRun(text: string, fontHint?: string): boolean {
   return classifyScript(text, fontHint).script === "bijoy";
 }
 
+function setRunText(runXml: string, nextText: string): string {
+  let first = true;
+  return runXml.replace(/<w:t(\s[^>]*)?>([\s\S]*?)<\/w:t>/g, (_match, attributes: string | undefined) => {
+    const body = first ? encodeXml(nextText) : "";
+    first = false;
+    const attrs = attributes ?? "";
+    const spaceAttr = /\bxml:space=/.test(attrs) ? "" : ' xml:space="preserve"';
+    return `<w:t${attrs}${spaceAttr}>${body}</w:t>`;
+  });
+}
+
 function repairPart(xml: string): { xml: string; changed: number; text: string } {
   let changed = 0;
-  const collected: string[] = [];
-  const next = xml.replace(/<w:r(?:\s[^>]*)?>[\s\S]*?<\/w:r>/g, (run) => {
-    const texts = [...run.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g)];
-    if (texts.length === 0) return run;
-    const raw = decodeXml(texts.map((match) => match[1]).join(""));
-    collected.push(raw);
-    const fontHint = runFontHint(run.match(/<w:rPr>[\s\S]*?<\/w:rPr>/)?.[0]);
-    if (!isLegacyRun(raw, fontHint)) return run;
-    let cursor = 0;
-    const rewritten = run.replace(/<w:t(\s[^>]*)?>([\s\S]*?)<\/w:t>/g, (_match, attributes: string | undefined, body: string) => {
-      const converted = convertBijoy(decodeXml(body));
-      cursor += 1;
-      return `<w:t${attributes ?? ""} xml:space="preserve">${encodeXml(converted)}</w:t>`;
+  const paragraphs: string[] = [];
+  const next = xml.replace(/<w:p(?:\s[^>]*)?>[\s\S]*?<\/w:p>/g, (paragraph) => {
+    const runMatches = [...paragraph.matchAll(/<w:r(?:\s[^>]*)?>[\s\S]*?<\/w:r>/g)];
+    if (runMatches.length === 0) return paragraph;
+
+    type RunInfo = { start: number; end: number; xml: string; raw: string; legacy: boolean; fontHint?: string };
+    const runs: RunInfo[] = runMatches.map((m) => {
+      const runXml = m[0];
+      const texts = [...runXml.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g)];
+      const raw = decodeXml(texts.map((match) => match[1]).join(""));
+      const fontHint = runFontHint(runXml.match(/<w:rPr>[\s\S]*?<\/w:rPr>/)?.[0]);
+      return {
+        start: m.index ?? 0,
+        end: (m.index ?? 0) + runXml.length,
+        xml: runXml,
+        raw,
+        legacy: texts.length > 0 && raw.length > 0 && isLegacyRun(raw, fontHint),
+        fontHint,
+      };
     });
-    if (cursor === 0) return run;
-    changed += 1;
-    return ensureBengaliFont(rewritten);
+
+    // Word often splits a single Bijoy word across adjacent <w:r> elements (e.g. proofErr/rsidR),
+    // which traps a pre-kar or reph in a separate run. Group contiguous legacy runs with the same
+    // font hint so convertBijoy reorders the whole word before writing back into the first run.
+    let output = "";
+    let cursor = 0;
+    const paraTexts: string[] = [];
+    for (let i = 0; i < runs.length; ) {
+      const current = runs[i];
+      output += paragraph.slice(cursor, current.start);
+      if (!current.legacy) {
+        output += current.xml;
+        paraTexts.push(current.raw);
+        cursor = current.end;
+        i += 1;
+        continue;
+      }
+      let j = i + 1;
+      let combined = current.raw;
+      let canMerge = true;
+      while (j < runs.length && canMerge) {
+        const prev = runs[j - 1];
+        const nextRun = runs[j];
+        const gap = paragraph.slice(prev.end, nextRun.start);
+        const sameFont = (prev.fontHint ?? "") === (nextRun.fontHint ?? "");
+        const contiguous = /^\s*$/.test(gap) && nextRun.legacy && sameFont;
+        if (!contiguous) {
+          canMerge = false;
+          break;
+        }
+        combined += nextRun.raw;
+        j += 1;
+      }
+      const converted = convertBijoy(combined);
+      changed += j - i;
+      paraTexts.push(converted);
+      output += ensureBengaliFont(setRunText(current.xml, converted));
+      for (let k = i + 1; k < j; k += 1) {
+        output += paragraph.slice(runs[k - 1].end, runs[k].start);
+        output += ensureBengaliFont(setRunText(runs[k].xml, ""));
+      }
+      cursor = runs[j - 1].end;
+      i = j;
+    }
+    output += paragraph.slice(cursor);
+    const joinedPara = paraTexts.join("");
+    if (joinedPara.trim()) paragraphs.push(joinedPara);
+    return output;
   });
-  return { xml: next, changed, text: collected.join("\n") };
+  return { xml: next, changed, text: paragraphs.join("\n") };
 }
 
 export async function repairDocx(bytes: Uint8Array, filename: string): Promise<DocxRepair> {
@@ -95,10 +156,19 @@ export async function repairDocx(bytes: Uint8Array, filename: string): Promise<D
   const originals: Record<string, string> = {};
   for (const part of parts) originals[part] = await zip.file(part)!.async("string");
 
+  const hasAnsiFontRun = Object.values(originals).some((xml) =>
+    [...xml.matchAll(/<w:r(?:\s[^>]*)?>[\s\S]*?<\/w:r>/g)].some((match) => {
+      const runXml = match[0];
+      const hint = runFontHint(runXml.match(/<w:rPr>[\s\S]*?<\/w:rPr>/)?.[0]);
+      if (!hint || !isAnsiFont(hint)) return false;
+      const raw = decodeXml([...runXml.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g)].map((m) => m[1]).join(""));
+      return raw.trim().length > 0 && !hasBengaliUnicode(raw);
+    }),
+  );
   const joined = Object.values(originals).map((xml) => repairPartTextOnly(xml)).join("\n");
   const analyzed = analyzeText(joined);
   const garbled = scoreBengali(analyzed.text).garbled;
-  const legacy = analyzed.source === "bijoy" || (HAS_LEGACY_MARKER.test(joined) && !garbled);
+  const legacy = hasAnsiFontRun || analyzed.source === "bijoy" || (HAS_LEGACY_MARKER.test(joined) && !garbled);
 
   let changedRuns = 0;
   const repaired: Record<string, string> = {};
@@ -112,7 +182,9 @@ export async function repairDocx(bytes: Uint8Array, filename: string): Promise<D
     changedRuns += result.changed;
   }
 
-  if (!legacy && analyzed.source === "unicode" && analyzed.quality !== "garbled") {
+  const repairedSource = changedRuns > 0 ? "bijoy" : "unicode";
+
+  if (repairedSource === "unicode" && analyzed.source === "unicode" && analyzed.quality !== "garbled") {
     warnings.push("ফাইলটির লেখা আগেই ইউনিকোড — কিছু বদলানো হয়নি।");
   }
   if (garbled) {
@@ -127,7 +199,7 @@ export async function repairDocx(bytes: Uint8Array, filename: string): Promise<D
   return {
     blob,
     filename: name,
-    source: legacy ? "bijoy" : "unicode",
+    source: repairedSource,
     changedRuns,
     text: normalizeLines(repairedText || analyzed.text || joined),
     warnings,
@@ -135,7 +207,14 @@ export async function repairDocx(bytes: Uint8Array, filename: string): Promise<D
 }
 
 function repairPartTextOnly(xml: string): string {
-  return [...xml.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g)].map((match) => decodeXml(match[1])).join(" ");
+  const paragraphs = [...xml.matchAll(/<w:p(?:\s[^>]*)?>([\s\S]*?)<\/w:p>/g)];
+  if (paragraphs.length === 0) {
+    return [...xml.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g)].map((match) => decodeXml(match[1])).join("");
+  }
+  return paragraphs
+    .map((p) => [...p[1].matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g)].map((match) => decodeXml(match[1])).join(""))
+    .filter((line) => line.trim().length > 0)
+    .join("\n");
 }
 
 function normalizeLines(text: string): string {
