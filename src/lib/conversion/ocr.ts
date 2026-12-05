@@ -244,12 +244,15 @@ export async function ocrPages(
         // per-line repair never sees the block, and "81" would reach Word where the page text shows
         // "৪।".
         const texts = best.lines.map((line) => line.text);
-        const numbered = repairOcrText(normalizeUnicodeText(texts.join("\n"))).split("\n");
-        if (numbered.length === texts.length && numbered.some((text, at) => text !== texts[at])) {
+        const numbered = repairOcrText(texts.join("\n")).split("\n");
+        if (numbered.length === texts.length) {
+          const updatedLines = best.lines
+            .map((line, at) => ({ ...line, text: normalizeUnicodeText(numbered[at]) }))
+            .filter((line) => line.text.length > 0);
           best = {
             ...best,
-            lines: best.lines.map((line, at) => ({ ...line, text: numbered[at] })),
-            text: repairOcrText(normalizeUnicodeText(numbered.join("\n"))),
+            lines: updatedLines,
+            text: repairOcrText(normalizeUnicodeText(updatedLines.map((line) => line.text).join("\n"))),
           };
         }
       }
