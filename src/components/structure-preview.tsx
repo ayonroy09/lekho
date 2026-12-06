@@ -28,19 +28,46 @@ export function StructurePreview({ blocks, pageNumber, lines, fallback }: { bloc
             );
           }
           if (block.kind === "table") {
+            const spanAt = new Map<string, { rowSpan: number; colSpan: number; covered: boolean }>();
+            for (const cell of block.spans ?? []) {
+              spanAt.set(`${cell.row}:${cell.col}`, { rowSpan: cell.rowSpan, colSpan: cell.colSpan, covered: false });
+              for (let dr = 0; dr < cell.rowSpan; dr += 1) {
+                for (let dc = 0; dc < cell.colSpan; dc += 1) {
+                  if (dr === 0 && dc === 0) continue;
+                  spanAt.set(`${cell.row + dr}:${cell.col + dc}`, { rowSpan: 1, colSpan: 1, covered: true });
+                }
+              }
+            }
             return (
               <div key={index} className="docx-table-wrap">
                 <table className="docx-table">
                   <tbody>
                     {block.rows.map((row, rowIndex) => (
                       <tr key={rowIndex}>
-                        {row.map((cell, cellIndex) =>
-                          block.header && rowIndex === 0 ? (
-                            <th key={cellIndex}>{cell}</th>
+                        {row.map((cell, cellIndex) => {
+                          const span = spanAt.get(`${rowIndex}:${cellIndex}`);
+                          if (span?.covered) return null;
+                          const lines = cell.split("\n");
+                          const content = lines.map((line, i) => (
+                            <span key={i}>
+                              {line}
+                              {i < lines.length - 1 ? <br /> : null}
+                            </span>
+                          ));
+                          const props = {
+                            ...(span && span.rowSpan > 1 ? { rowSpan: span.rowSpan } : {}),
+                            ...(span && span.colSpan > 1 ? { colSpan: span.colSpan } : {}),
+                          };
+                          return block.header && rowIndex === 0 ? (
+                            <th key={cellIndex} {...props}>
+                              {content}
+                            </th>
                           ) : (
-                            <td key={cellIndex}>{cell}</td>
-                          ),
-                        )}
+                            <td key={cellIndex} {...props}>
+                              {content}
+                            </td>
+                          );
+                        })}
                       </tr>
                     ))}
                   </tbody>

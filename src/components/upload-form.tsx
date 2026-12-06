@@ -110,15 +110,15 @@ export function UploadForm() {
       )}
 
       <div className="upload-actions">
-        <button type="button" className="btn btn--primary" onClick={upload} disabled={!file || busy}>
+        <button type="button" className="btn btn--primary btn--wide" onClick={upload} disabled={!file || busy}>
           {busy ? <Loader2 className="spin" size={18} aria-hidden="true" /> : <ArrowRight size={18} aria-hidden="true" />}
-          {busy ? "আপলোড হচ্ছে…" : "রূপান্তরে যান"}
+          {busy ? "প্রস্তুত হচ্ছে…" : "স্টুডিওতে খুলুন"}
         </button>
       </div>
 
       <div className="upload-fineprint">
-        <span>শুধু PDF · লেখার স্তর থাকলে সবচেয়ে ভালো</span>
-        <span>ফাইল এই মেশিনেই থাকে</span>
+        <span>ইউনিকোড, Bijoy বা স্ক্যান PDF</span>
+        <span>কোনো সার্ভারে আপলোড হয় না</span>
       </div>
     </div>
   );

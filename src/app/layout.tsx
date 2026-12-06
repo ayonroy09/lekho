@@ -9,7 +9,7 @@ import "./globals.css";
 import { SiteHeader } from "@/components/site-header";
 import { SiteFooter } from "@/components/site-footer";
 
-/** Kalpurush (OFL, Tanbin Islam Siyam / OmicronLab) — the face Bengali readers know from Avro. */
+/** Kalpurush (OFL, Tanbin Islam Siyam / OmicronLab) — traditional Bengali editorial typography. */
 const kalpurush = localFont({
   src: "../../public/fonts/Kalpurush-Regular.ttf",
   variable: "--font-kalpurush",
@@ -19,16 +19,16 @@ const kalpurush = localFont({
 
 export const metadata: Metadata = {
   title: {
-    default: "লেখো — বাংলা লেখার সব টুল এক জায়গায়",
+    default: "লেখো — বাংলা PDF, OCR ও ডকুমেন্ট স্টুডিও",
     template: "%s · লেখো",
   },
   description:
-    "PDF-কে এডিটেবল Word, ANSI ফিক্স, ফোনেটিক টাইপিং, বানান চেক, ভয়েস, রোমান আর অনুবাদ — বাংলা লেখার সব টুল এক সাইটে, সাইনআপ ছাড়া।",
-  applicationName: "Lekho",
-  authors: [{ name: "Lekho contributors" }],
+    "PDF ও স্ক্যান করা নথি থেকে নির্ভুল টেবিলসহ এডিটেবল Word, Bijoy ফিক্স, ফোনেটিক টাইপিং, বানান যাচাই ও অনুবাদ — শতভাগ আপনার ব্রাউজারেই।",
+  applicationName: "লেখো (Lekho)",
+  authors: [{ name: "Lekho open-source contributors" }],
   openGraph: {
-    title: "লেখো — বাংলা লেখার সব টুল এক জায়গায়",
-    description: "PDF থেকে Word, টাইপিং, বানান, ভয়েস আর অনুবাদ — এক জায়গায়, ব্রাউজারেই।",
+    title: "লেখো — বাংলা PDF, OCR ও ডকুমেন্ট স্টুডিও",
+    description: "স্ক্যান করা বাংলা PDF থেকে টেবিলসহ Word, Bijoy মেরামত ও ১১টি বাংলা ভাষা টুল — একদম ব্রাউজারেই।",
     type: "website",
   },
 };

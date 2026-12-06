@@ -1,10 +1,11 @@
-export function Logo({ size = 30 }: { size?: number }) {
+export function Logo({ size = 32 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 32 32" fill="none" aria-hidden="true">
-      <rect x="4" y="3.5" width="18" height="24" rx="2.5" stroke="currentColor" strokeWidth="1.6" />
-      <path d="M9 10.5h8M9 15h8M9 19.5h5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-      <path d="M22.5 14.5l5.5 5.5-7.5 7.5H15v-5.5l7.5-7.5z" fill="var(--surface)" stroke="var(--vermilion)" strokeWidth="1.5" strokeLinejoin="round" />
-      <circle cx="24.5" cy="18" r="1.1" fill="var(--vermilion)" />
+    <svg width={size} height={size} viewBox="0 0 36 36" fill="none" aria-hidden="true">
+      <rect width="36" height="36" rx="9" fill="var(--obsidian-card)" stroke="rgba(255,255,255,0.12)" />
+      <path d="M9.5 8.5h11.5L26 13.5V27.5H9.5z" stroke="#34D399" strokeWidth="1.9" strokeLinejoin="round" />
+      <path d="M21 8.5v5h5" stroke="#34D399" strokeWidth="1.7" strokeLinejoin="round" />
+      <path d="M13 17.5h8.5M13 21.5h6" stroke="#F8FAFC" strokeWidth="1.7" strokeLinecap="round" />
+      <circle cx="24" cy="24" r="3" fill="#F59E0B" />
     </svg>
   );
 }

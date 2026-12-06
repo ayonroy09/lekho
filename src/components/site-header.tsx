@@ -7,10 +7,10 @@ import { ArrowUpRight, Menu, X } from "lucide-react";
 import { Logo } from "./logo";
 
 const LINKS = [
-  { href: "/", label: "টুলবক্স", exact: true },
-  { href: "/studio/", label: "রূপান্তর" },
+  { href: "/", label: "ওয়ার্কবেঞ্চ", exact: true },
+  { href: "/studio/", label: "PDF স্টুডিও" },
   { href: "/library/", label: "লাইব্রেরি" },
-  { href: "/tools/", label: "সব টুল" },
+  { href: "/tools/", label: "ভাষা টুল" },
   { href: "/credits/", label: "ক্রেডিট" },
 ];
 
@@ -29,10 +29,9 @@ export function SiteHeader() {
   return (
     <header className="site-header">
       <div className="shell site-header__inner">
-        <Link href="/" className="brand" aria-label="লেখো — প্রথম পাতা" onClick={() => setOpen(false)}>
+        <Link href="/" className="brand" aria-label="লেখো — মূল পাতা" onClick={() => setOpen(false)}>
           <Logo />
           <span className="brand__name">লেখো</span>
-          <span className="brand__sub">LEKHO</span>
         </Link>
 
         <nav className="site-nav" aria-label="মূল নেভিগেশন">
@@ -45,21 +44,21 @@ export function SiteHeader() {
               {link.label}
             </Link>
           ))}
-          <Link className="site-nav__cta" href="/studio/">
-            PDF → Word <ArrowUpRight size={15} aria-hidden="true" />
-          </Link>
         </nav>
 
-        <a
-          className="header-note"
-          href="https://github.com/ayonroy09/lekho"
-          target="_blank"
-          rel="noreferrer"
-          aria-label="GitHub-এ লেখো — ওপেন সোর্স, MIT"
-        >
-          <span className="header-note__dot" aria-hidden="true" />
-          ওপেন সোর্স · MIT
-        </a>
+        <div className="header-actions">
+          <a
+            className="header-note"
+            href="https://github.com/ayonroy09/lekho"
+            target="_blank"
+            rel="noreferrer"
+          >
+            MIT · GitHub
+          </a>
+          <Link className="site-nav__cta" href="/studio/">
+            নতুন রূপান্তর <ArrowUpRight size={15} aria-hidden="true" />
+          </Link>
+        </div>
 
         <button
           type="button"
@@ -86,7 +85,7 @@ export function SiteHeader() {
             </Link>
           ))}
           <Link className="site-menu__cta" href="/studio/" onClick={() => setOpen(false)}>
-            PDF → Word
+            PDF → Word স্টুডিও
           </Link>
         </nav>
       )}

@@ -12,7 +12,7 @@ export function StudioRoute() {
     return (
       <div className="shell" style={{ paddingBlock: 48 }}>
         <header style={{ marginBottom: 24 }}>
-          <span className="eyebrow">PDF → Word স্টুডিও</span>
+          <span className="eyebrow">লেখো স্টুডিও · PDF → Word</span>
           <h1 style={{ fontSize: "clamp(1.6rem, 3vw, 2.2rem)", marginTop: 6 }}>নতুন PDF রূপান্তর করুন</h1>
           <p style={{ color: "var(--muted)", marginTop: 8, maxWidth: "60ch" }}>
             ইউনিকোড, পুরনো Bijoy/SutonnyMJ কিংবা স্ক্যান করা PDF দিন — ব্রাউজারেই এডিটেবল Word (.docx) তৈরি
