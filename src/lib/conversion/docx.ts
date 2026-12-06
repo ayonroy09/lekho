@@ -183,12 +183,15 @@ export async function buildDocx(input: {
         const fit = totalWidth > printableWidth ? printableWidth / totalWidth : 1;
         const widths = rawWidths.map((cellWidth) => Math.max(240, Math.floor(cellWidth * fit)));
         const rowCount = block.rows.length;
-        // A cell the form drew across two rows keeps its height in Word instead of leaving a blank twin.
+        // A cell the form drew across rows or columns keeps its span in Word instead of leaving blank twins.
         const spanAt = new Map<string, { rowSpan: number; colSpan: number; covered: boolean }>();
         for (const cell of block.spans ?? []) {
           spanAt.set(`${cell.row}:${cell.col}`, { rowSpan: cell.rowSpan, colSpan: cell.colSpan, covered: false });
-          for (let extra = 1; extra < cell.rowSpan; extra += 1) {
-            spanAt.set(`${cell.row + extra}:${cell.col}`, { rowSpan: 1, colSpan: 1, covered: true });
+          for (let dr = 0; dr < cell.rowSpan; dr += 1) {
+            for (let dc = 0; dc < cell.colSpan; dc += 1) {
+              if (dr === 0 && dc === 0) continue;
+              spanAt.set(`${cell.row + dr}:${cell.col + dc}`, { rowSpan: 1, colSpan: 1, covered: true });
+            }
           }
         }
         children.push(

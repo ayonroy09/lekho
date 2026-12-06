@@ -123,12 +123,24 @@ export async function convertPdf(
           return applyOcr(page, result.lines, result.text, page.width, result.confidence, result.attempts, result.tables);
         }),
       };
-      if (scanned.some((page) => page.quality === "garbled")) {
-        extracted = {
-          ...extracted,
-          warnings: [...extracted.warnings, "কিছু পাতার লেখার স্তর অর্থহীন ছিল; সেগুলো OCR দিয়ে নতুন করে পড়া হয়েছে।"],
-        };
-      }
+      const nonEmpty = extracted.pages.filter((page) => page.quality !== "empty");
+      const ocrCount = nonEmpty.filter((page) => page.source === "ocr").length;
+      const bijoyCount = nonEmpty.filter((page) => page.source === "bijoy").length;
+      const resolvedSource: TextSource =
+        nonEmpty.length === 0
+          ? "empty"
+          : ocrCount > 0 && ocrCount >= nonEmpty.length / 2
+            ? "ocr"
+            : bijoyCount > nonEmpty.length / 2
+              ? "bijoy"
+              : "unicode";
+      extracted = {
+        ...extracted,
+        source: resolvedSource,
+        warnings: scanned.some((page) => page.quality === "garbled")
+          ? [...extracted.warnings, "কিছু পাতার লেখার স্তর অর্থহীন ছিল; সেগুলো OCR দিয়ে নতুন করে পড়া হয়েছে।"]
+          : extracted.warnings,
+      };
     } catch (error) {
       console.error("OCR failed", error);
       extracted = {
@@ -189,11 +201,21 @@ export async function convertPdf(
   const previewBlocks = (blocks: ReturnType<typeof buildBlocks>["blocks"]): PreviewBlock[] =>
     blocks.slice(0, 220).map((block) => {
       if (block.kind === "table") {
+        const rows = block.rows.slice(0, 60);
+        const spans = block.spans
+          ?.filter((cell) => cell.row < rows.length && (cell.rowSpan > 1 || cell.colSpan > 1))
+          .map((cell) => ({
+            row: cell.row,
+            col: cell.col,
+            rowSpan: Math.min(cell.rowSpan, rows.length - cell.row),
+            colSpan: cell.colSpan,
+          }));
         return {
           kind: "table",
-          rows: block.rows.slice(0, 60),
+          rows,
           header: block.header,
           size: block.size,
+          ...(spans && spans.length > 0 ? { spans } : {}),
         };
       }
       if (block.kind === "heading") {
