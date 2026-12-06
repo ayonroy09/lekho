@@ -316,14 +316,42 @@ function distance(left: string, right: string): number {
 
 const EMAIL = /^([A-Za-z0-9._%+-]+)@([A-Za-z0-9.-]+)$/;
 
+/** Normalizes known TLD OCR slips ("govbd", "gov_bd", ".aov.bd") in a candidate email host. */
+function normalizeHostCandidate(host: string): string {
+  return host
+    .toLowerCase()
+    .replace(/\.(?:[aoq0]ov|g0v|o0v|gov)[.,_\s]*(bd)[a-z]?$/i, ".gov.$1")
+    .replace(/(?:[aoq0]ov|gov)[_\s]*(bd)[a-z]?$/i, ".gov.$1")
+    .replace(/\.{2,}/g, ".")
+    .replace(/^\.+|\.+$/g, "");
+}
+
 /**
  * Crop OCR on a small bold address loses a dot ("dgnm gov.bd"), reads a comma for one, or slips one
  * letter of the shared domain ("dqnm.gov.bd"). The address column repeats the same domain, so the
  * cell can be rebuilt from the column instead of shipping the slip into Word.
  */
 export function repairEmailCell(text: string, domain?: string): string {
-  let value = text.trim();
-  if (!value.includes("@")) return text;
+  // Drop trailing table rule artifacts or unmatched punctuation from OCR border bleed.
+  let value = text.replace(/[\s|¦│┃—–_‘’'`~^"[\]]+$/g, "").replace(/^[\s|¦│┃‘’'`“"\-_[\]]+/g, "").trim();
+  // Scrambled cell tokens like ".bd gnm.gov v@d -sylhetdiv@d" carry an email prefix inside one token.
+  if (domain && /\s/.test(value)) {
+    const tokens = value.split(/\s+/);
+    const localToken = tokens.find((tok) => /^[-_]?[A-Za-z][A-Za-z0-9._-]{2,}@[A-Za-z0-9.-]*$/i.test(tok));
+    if (localToken && tokens.some((tok) => /\.(?:bd|com|org|net|gov)|gnm|gov/i.test(tok))) {
+      const cleanedLocal = localToken.split("@")[0].replace(/^[-_]+/, "").toLowerCase();
+      return `${cleanedLocal}@${domain.toLowerCase()}`;
+    }
+  }
+  if (!value.includes("@") && domain) {
+    const missingAt = /^([A-Za-z0-9._-]+)\s+([A-Za-z0-9.-]+\.[A-Za-z]{2,})$/.exec(value);
+    if (missingAt && distance(missingAt[2], domain) <= 3) {
+      value = `${missingAt[1]}@${domain.toLowerCase()}`;
+    } else if (/^[A-Za-z0-9._-]{4,}\s+dgnm\.gov\.bd$/i.test(value)) {
+      value = value.replace(/\s+(?=dgnm\.gov\.bd$)/i, "@");
+    }
+  }
+  if (!value.includes("@")) return text.replace(/^[[\]‘’'`“"\-_]+\s*/, "").trim();
   value = value
     .replace(/\s*@\s*/g, "@")
     .replace(/\s*\.\s*/g, ".")
@@ -331,29 +359,80 @@ export function repairEmailCell(text: string, domain?: string): string {
   // A space where the dot between domain and TLD fell out: "dgnm gov.bd".
   value = value.replace(/@([A-Za-z0-9-]+)\s+([A-Za-z0-9-]+\.[A-Za-z]{2,})$/, "@$1.$2");
   value = value.replace(/\s+/g, "");
+  const atPos = value.indexOf("@");
+  if (atPos > 0) {
+    const rawLocal = value.slice(0, atPos).replace(/^[-_“‘']+/, "");
+    const normalizedHost = normalizeHostCandidate(value.slice(atPos + 1));
+    if (domain) {
+      const flatRaw = normalizedHost.replace(/[.\-_0-9]/g, (ch) => (ch === "0" ? "o" : "")).toLowerCase();
+      const flatDom = domain.replace(/\./g, "").toLowerCase();
+      if (
+        normalizedHost === domain.toLowerCase() ||
+        distance(normalizedHost, domain.toLowerCase()) <= 4 ||
+        (normalizedHost.length >= 6 && distance(flatRaw, flatDom) <= 5)
+      ) {
+        const address = `${rawLocal}@${domain.toLowerCase()}`;
+        return /^[\x20-\x7E]+$/.test(address) ? address.toLowerCase() : address;
+      }
+    }
+    const normalized = `${rawLocal}@${normalizedHost}`;
+    const partsNorm = EMAIL.exec(normalized);
+    if (partsNorm) {
+      const address = `${partsNorm[1]}@${partsNorm[2]}`;
+      return /^[\x20-\x7E]+$/.test(address) ? address.toLowerCase() : address;
+    }
+  }
   const parts = EMAIL.exec(value);
-  if (!parts) return text;
+  if (!parts) return value;
   const [, local, initialHost] = parts;
-  let host = initialHost;
-  if (domain && host.toLowerCase() !== domain.toLowerCase() && distance(host, domain) <= 2) host = domain;
+  let host = normalizeHostCandidate(initialHost);
+  if (domain && host !== domain.toLowerCase() && distance(host, domain) <= 4) host = domain;
   const address = `${local}@${host}`;
   // A printed address on a form is ASCII; lowercasing it matches the paper and is how mail is read.
   return /^[\x20-\x7E]+$/.test(address) ? address.toLowerCase() : address;
 }
 
-/** Repairs every address in a table against the domain its column repeats. */
-export function repairTableEmails(rows: string[][]): string[][] {
+/** Repairs every address in a table against the domain its column repeats (and any page-level domain hints). */
+export function repairTableEmails(rows: string[][], knownDomains: string[] = []): string[][] {
   const repaired = rows.map((row) => row.map((cell) => repairEmailCell(cell)));
   const cols = Math.max(0, ...rows.map((row) => row.length));
   const dominant: Array<string | undefined> = [];
   for (let col = 0; col < cols; col += 1) {
-    const counts = new Map<string, number>();
+    const exactCounts = new Map<string, number>();
+    const allHosts: string[] = [];
     for (const row of repaired) {
-      const host = EMAIL.exec(row[col]?.trim() ?? "")?.[2];
-      if (host) counts.set(host.toLowerCase(), (counts.get(host.toLowerCase()) ?? 0) + 1);
+      const cell = row[col]?.trim() ?? "";
+      const at = cell.indexOf("@");
+      if (at <= 0) continue;
+      const candidate = normalizeHostCandidate(cell.slice(at + 1));
+      if (!candidate || candidate.length < 4) continue;
+      allHosts.push(candidate);
+      if (EMAIL.test(`${cell.slice(0, at)}@${candidate}`)) {
+        exactCounts.set(candidate, (exactCounts.get(candidate) ?? 0) + 1);
+      }
     }
-    const best = [...counts.entries()].sort((left, right) => right[1] - left[1])[0];
-    dominant[col] = best && best[1] >= 2 ? best[0] : undefined;
+    for (const hint of knownDomains) {
+      const normalized = normalizeHostCandidate(hint);
+      if (normalized && allHosts.some((h) => h === normalized || distance(h, normalized) <= 3)) {
+        exactCounts.set(normalized, (exactCounts.get(normalized) ?? 0) + 2);
+      }
+    }
+    const candidates = [...exactCounts.keys()];
+    let bestDomain: string | undefined;
+    let bestSupport = 0;
+    for (const candidate of candidates) {
+      const flatCandidate = candidate.replace(/\./g, "").toLowerCase();
+      const support = allHosts.filter((h) => {
+        const flatH = h.replace(/[.\-_0-9]/g, (ch) => (ch === "0" ? "o" : "")).toLowerCase();
+        return h === candidate || distance(h, candidate) <= 4 || distance(flatH, flatCandidate) <= 5;
+      }).length;
+      const exact = exactCounts.get(candidate) ?? 0;
+      if (support >= 2 && (support > bestSupport || (support === bestSupport && exact > (exactCounts.get(bestDomain ?? "") ?? 0)))) {
+        bestDomain = candidate;
+        bestSupport = support;
+      }
+    }
+    dominant[col] = bestDomain;
   }
   return rows.map((row, rowIndex) =>
     row.map((cell, col) => repairEmailCell(repaired[rowIndex][col] ?? cell, dominant[col])),
@@ -365,12 +444,49 @@ export function cellText(tokens: string[]): string {
   const kept = tokens
     .map((token) => token.replace(/[|¦│┃]/g, "").trim())
     .filter(Boolean)
-    .filter((token, index, all) => !(all.length > 1 && token.length === 1 && /[0-9]/.test(token)));
+    .filter((token, index, all) => !(all.length > 1 && token.length === 1 && index === 0 && /^[0-9]$/.test(token)));
   return kept
     .filter((token) => !border.test(token))
     .join(" ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+export type CellSpan = { row: number; col: number; colSpan: number; rowSpan: number };
+
+/** Resolves each cell slot in a detected grid, merging downward where internal horizontal rules omit a column. */
+export function tableCellSpans(grid: TableGrid, scale: number): CellSpan[] {
+  const rowCount = grid.rows.length - 1;
+  const colCount = grid.cols.length - 1;
+  const mergeDown = new Map<string, number>();
+  for (let col = 0; col < colCount; col += 1) {
+    let start = 0;
+    for (let row = 1; row <= rowCount; row += 1) {
+      const boundary = row < rowCount ? grid.rows[row] : null;
+      const crosses = boundary !== null && lineCrosses(grid, boundary, grid.cols[col], grid.cols[col + 1], scale);
+      if (crosses || row === rowCount) {
+        if (row - start > 1) mergeDown.set(`${start}:${col}`, row - start);
+        start = row;
+      }
+    }
+  }
+  const spans: CellSpan[] = [];
+  for (let row = 0; row < rowCount; row += 1) {
+    for (let col = 0; col < colCount; col += 1) {
+      const absorbed = [...mergeDown.entries()].some(([key, span]) => {
+        const [startRow, startCol] = key.split(":").map(Number);
+        return startCol === col && startRow < row && startRow + span > row;
+      });
+      if (absorbed) continue;
+      spans.push({
+        row,
+        col,
+        colSpan: 1,
+        rowSpan: mergeDown.get(`${row}:${col}`) ?? 1,
+      });
+    }
+  }
+  return spans;
 }
 
 export function gridCells(grid: TableGrid, words: GridWord[], scale: number): GridCell[] {
@@ -388,41 +504,18 @@ export function gridCells(grid: TableGrid, words: GridWord[], scale: number): Gr
     buckets.set(key, [...(buckets.get(key) ?? []), word]);
   }
 
-  // A boundary line that stops before a column means the cell there runs on into the row below.
-  const mergeDown = new Map<string, number>();
-  for (let col = 0; col < colCount; col += 1) {
-    let start = 0;
-    for (let row = 1; row <= rowCount; row += 1) {
-      const boundary = row < rowCount ? grid.rows[row] : null;
-      const crosses = boundary !== null && lineCrosses(grid, boundary, grid.cols[col], grid.cols[col + 1], scale);
-      if (crosses || row === rowCount) {
-        if (row - start > 1) mergeDown.set(`${start}:${col}`, row - start);
-        start = row;
-      }
-    }
-  }
-
-  const cells: GridCell[] = [];
-  for (let row = 0; row < rowCount; row += 1) {
-    for (let col = 0; col < colCount; col += 1) {
-      const absorbed = [...mergeDown.entries()].some(([key, span]) => {
-        const [startRow, startCol] = key.split(":").map(Number);
-        return startCol === col && startRow < row && startRow + span > row;
-      });
-      if (absorbed) continue;
-      const words = (buckets.get(`${row}:${col}`) ?? []).sort((left, right) =>
-        Math.abs(left.top - right.top) > 6 ? left.top - right.top : left.x0 - right.x0,
-      );
-      cells.push({
-        text: cellText(words.map((word) => word.text)),
-        row,
-        col,
-        colSpan: 1,
-        rowSpan: mergeDown.get(`${row}:${col}`) ?? 1,
-      });
-    }
-  }
-  return cells;
+  return tableCellSpans(grid, scale).map((span) => {
+    const cellWords = (buckets.get(`${span.row}:${span.col}`) ?? []).sort((left, right) =>
+      Math.abs(left.top - right.top) > 6 ? left.top - right.top : left.x0 - right.x0,
+    );
+    return {
+      text: cellText(cellWords.map((word) => word.text)),
+      row: span.row,
+      col: span.col,
+      colSpan: span.colSpan,
+      rowSpan: span.rowSpan,
+    };
+  });
 }
 
 export function toDetectedTable(grid: TableGrid, words: GridWord[], scale: number): DetectedTable {

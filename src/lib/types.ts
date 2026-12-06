@@ -6,7 +6,13 @@ export type SourceMode = "auto" | "unicode" | "bijoy";
 export type PreviewBlock =
   | { kind: "heading"; text: string; level: 1 | 2; align: string; size: number }
   | { kind: "paragraph"; text: string; align: string; size: number; indent: number }
-  | { kind: "table"; rows: string[][]; header: boolean; size: number };
+  | {
+      kind: "table";
+      rows: string[][];
+      header: boolean;
+      size: number;
+      spans?: Array<{ row: number; col: number; rowSpan: number; colSpan: number }>;
+    };
 
 export type PageReport = {
   page: number;

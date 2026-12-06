@@ -26,7 +26,7 @@ export type TableBlock = {
 };
 export type Block = HeadingBlock | ParagraphBlock | TableBlock;
 
-const LIST_PREFIX = /^([•●▪◦*\-–—]|\(?[0-9০-৯]+[.)])\s+/;
+const LIST_PREFIX = /^([•●▪◦*\-–—]|\(?[0-9০-৯]+[.)।৷])\s+/;
 
 function bodySize(lines: TextLine[]): number {
   const buckets = new Map<number, number>();
@@ -46,6 +46,7 @@ function bodySize(lines: TextLine[]): number {
 }
 
 function isRowCandidate(line: TextLine): boolean {
+  if (LIST_PREFIX.test(line.text)) return false;
   if (line.cells.length < 2 || line.cells.length > 7) return false;
   if (line.text.length < 3 || line.text.length > 220) return false;
   return line.cells.every((cell) => cell.text.length <= 90);
@@ -70,9 +71,13 @@ function lettersOf(text: string): string {
  * a letter or a trailing mark, so the comparison is on the opening run of letters, not the whole text.
  */
 function sameRead(first: TextLine, second: TextLine): boolean {
-  if (Math.abs(first.y - second.y) > Math.max(first.size, second.size) * 3) return false;
+  const gap = Math.abs(first.y - second.y);
+  if (gap > Math.max(first.size, second.size) * 3) return false;
   const left = lettersOf(first.text);
   const right = lettersOf(second.text);
+  if (gap <= Math.max(first.size, second.size) * 0.9 && left.length >= 5 && right.length >= 5) {
+    if (left.startsWith(right) || right.startsWith(left)) return true;
+  }
   if (left.length < 12 || right.length < 12) return false;
   if (left === right) return true;
   if (Math.min(left.length, right.length) / Math.max(left.length, right.length) < 0.9) return false;
@@ -96,12 +101,17 @@ function editsWithin(first: string, second: string, limit: number): boolean {
 }
 
 /** Turns a table found by its printed rules into a block, keeping merged cells merged. */
-export function drawnTableBlock(table: DetectedTable, size: number): TableBlock {
+export function drawnTableBlock(
+  table: DetectedTable,
+  size: number,
+  pageHeight = 842,
+  knownDomains: string[] = [],
+): TableBlock {
   const rows = Array.from({ length: table.rows }, () => Array.from({ length: table.cols }, () => ""));
   for (const cell of table.cells) {
     if (cell.row < rows.length && cell.col < table.cols) rows[cell.row][cell.col] = cell.text;
   }
-  const repaired = repairTableEmails(rows);
+  const repaired = repairTableEmails(rows, knownDomains);
   const headerRow = repaired[0] ?? [];
   const average = headerRow.length ? headerRow.join("").length / headerRow.length : 0;
   return {
@@ -110,7 +120,7 @@ export function drawnTableBlock(table: DetectedTable, size: number): TableBlock 
     widths: table.widths,
     header: rows.length >= 3 && average <= 30,
     size,
-    y: size,
+    y: pageHeight - table.y0,
     spans: table.cells,
     cols: table.cols,
   };
@@ -119,6 +129,12 @@ export function drawnTableBlock(table: DetectedTable, size: number): TableBlock 
 export function buildBlocks(page: ExtractedPage): { blocks: Block[]; tables: number } {
   const lines = page.lines;
   const body = bodySize(lines);
+  const steps = lines
+    .slice(1)
+    .map((line, i) => lines[i].y - line.y)
+    .filter((step) => step > body * 0.8 && step < body * 2.8)
+    .sort((a, b) => a - b);
+  const medianStep = steps.length > 0 ? steps[Math.floor(steps.length / 2)] : body * 1.45;
   const blocks: Block[] = [];
   const tables = new Map<number, { end: number; block: TableBlock }>();
   const drawn = (page.tables ?? []).filter((table) => table.cells.some((cell) => cell.text));
@@ -168,11 +184,17 @@ export function buildBlocks(page: ExtractedPage): { blocks: Block[]; tables: num
     paragraph = null;
   };
 
+  const pageDomains: string[] = [];
+  for (const l of lines) {
+    for (const m of l.text.matchAll(/(?:@|www\.)([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)/gi)) {
+      pageDomains.push(m[1].toLowerCase());
+    }
+  }
   // A drawn table is placed by the page position it occupied, and its own lines are not re-read
   // as paragraphs: that is what kept the cells turning into loose columns of text.
   const bands = drawn
     .map((table) => ({
-      block: drawnTableBlock(table, body),
+      block: drawnTableBlock(table, body, page.height, pageDomains),
       top: page.height - table.y0,
       bottom: page.height - table.y1,
     }))
@@ -201,13 +223,35 @@ export function buildBlocks(page: ExtractedPage): { blocks: Block[]; tables: num
     if (insideBand(line)) continue;
     if (line.text.trim().length === 0) continue;
     // Two passes over one page can print the same line twice: the second read sits on the first.
-    // Keeping only the first is what stops the Word file repeating an entry.
-    if (previousKept && sameRead(previousKept, line)) continue;
+    // Keeping only the read with more Bengali content prevents duplicate lines and drops trailing Latin crumbs.
+    if (previousKept && sameRead(previousKept, line)) {
+      const bnCount = (t: string) => (t.match(/[\u0980-\u09FF]/g) ?? []).length;
+      if (paragraph && bnCount(line.text) > bnCount(previousKept.text) + 1) {
+        paragraph.text = paragraph.text.endsWith(previousKept.text)
+          ? `${paragraph.text.slice(0, -previousKept.text.length)}${line.text}`
+          : paragraph.text;
+        previousKept = line;
+      }
+      continue;
+    }
+    const prevKeptForGap = previousKept;
     previousKept = line;
 
     const ratio = line.size / body;
+    const nonOcrHeading = page.source !== "ocr";
+    const ocrHeadingBlocked =
+      !nonOcrHeading &&
+      (LIST_PREFIX.test(line.text) ||
+        /^(?:নং|স্মারক|তারিখ|সূত্র|ই[- ]?মেইল)\s*[-–—:ঃ]/i.test(line.text) ||
+        /[।৷,;:\-–—]$/.test(line.text) ||
+        line.text.length > 48 ||
+        (prevKeptForGap !== null && !/[।৷!?:ঃ]$/.test(prevKeptForGap.text) && prevKeptForGap.text.length >= 34));
     const headingLevel: 1 | 2 | null =
-      line.text.length <= 110 && ratio >= 1.45 ? 1 : line.text.length <= 110 && ratio >= 1.16 ? 2 : null;
+      !ocrHeadingBlocked && line.text.length <= 110 && ratio >= (nonOcrHeading ? 1.45 : 1.55)
+        ? 1
+        : !ocrHeadingBlocked && line.text.length <= 110 && ratio >= (nonOcrHeading ? 1.16 : 1.28)
+          ? 2
+          : null;
 
     if (headingLevel) {
       flush();
@@ -225,19 +269,36 @@ export function buildBlocks(page: ExtractedPage): { blocks: Block[]; tables: num
       continue;
     }
 
-    const previousLine = index > 0 ? lines[index - 1] : null;
+    const previousLine = prevKeptForGap ?? (index > 0 ? lines[index - 1] : null);
     const previousUsed = tables.has(index - 1);
     const indent = Math.max(0, Math.round(line.x0 - page.left));
     const list = LIST_PREFIX.test(line.text);
+    const sameFlowAlign = (a: Align, b: Align) => (a === "justify" ? "left" : a) === (b === "justify" ? "left" : b);
+    const endsTerminal = previousLine ? /[।৷!?:ঃ]\s*$/.test(previousLine.text) : false;
+    const endsListItem = previousLine ? /;\s*$/.test(previousLine.text) : false;
+    const shortPrevHeader =
+      previousLine !== null && previousLine.text.length < 34 && !/[,;:\-–—]$/.test(previousLine.text);
+    const shortPrevSentence = previousLine
+      ? endsListItem || (endsTerminal && previousLine.text.length < 75)
+      : false;
+    const lineGap = previousLine ? previousLine.y - line.y : 0;
+    const closeLimit = endsTerminal
+      ? Math.max(previousLine!.size, line.size) * 1.55
+      : Math.max(Math.max(previousLine?.size ?? body, line.size) * 2.25, medianStep * 1.38);
+    const closeLine = previousLine ? lineGap <= closeLimit : false;
+    const sameMarginOrHanging =
+      paragraph !== null &&
+      (Math.abs(indent - paragraph.indent) <= body * 1.8 || (indent > paragraph.indent && indent - paragraph.indent <= body * 3.8 && !shortPrevSentence));
     const isNew =
       !paragraph ||
       previousUsed ||
       !previousLine ||
-      paragraph.align !== (line.align === "justify" ? "left" : line.align) ||
+      !sameFlowAlign(paragraph.align, line.align) ||
       list ||
-      Math.abs(indent - paragraph.indent) > body * 1.6 ||
-      previousLine.y - line.y > Math.max(previousLine.size, line.size) * 1.6 ||
-      (/[।!?]$/.test(previousLine.text) && previousLine.text.length < 40);
+      !closeLine ||
+      !sameMarginOrHanging ||
+      shortPrevHeader ||
+      shortPrevSentence;
 
     if (isNew) {
       flush();
@@ -252,10 +313,13 @@ export function buildBlocks(page: ExtractedPage): { blocks: Block[]; tables: num
         y: line.y,
       };
     } else if (paragraph) {
-      const joinsWithoutSpace = /-$/.test(paragraph.text) && /^[a-z]/.test(line.text);
-      paragraph.text = joinsWithoutSpace
+      const joinsEnglishHyphen = /-$/.test(paragraph.text) && /^[a-z]/.test(line.text);
+      const joinsBanglaHyphen = /[\u0980-\u09FF]-$/.test(paragraph.text) && /^[\u0980-\u09FF]/.test(line.text);
+      paragraph.text = joinsEnglishHyphen
         ? `${paragraph.text.slice(0, -1)}${line.text}`
-        : `${paragraph.text} ${line.text}`;
+        : joinsBanglaHyphen
+          ? `${paragraph.text}${line.text}`
+          : `${paragraph.text} ${line.text}`;
       paragraph.text = paragraph.text.replace(/\s+/g, " ").trim();
     }
   }
