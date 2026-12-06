@@ -1,4 +1,4 @@
-import type { TextLine, TextSpan } from "./extract";
+import type { CopyableHint, TextLine, TextSpan } from "./extract";
 import { repairOcrText } from "./ocr-repair";
 import { openPdf } from "./pdfjs";
 import { cellText, detectTables, tableCellSpans, toDetectedTable, type DetectedTable, type GrayImage, type GridWord, type TableGrid } from "./rules";
@@ -24,12 +24,16 @@ export type OcrPageResult = {
 
 export type OcrOptions = {
   onProgress?: Progress;
-  /** Tries per page when the first pass reads badly. Default 2 (normal, then dense-page mode). */
+  /** Tries per page when the first pass reads badly. Default 2 (dense uniform block, then auto). */
   attempts?: number;
+  /** Copyable fragments & row-band coordinates preserved from the PDF's text layer, keyed by 1-based page number. */
+  copyableByPage?: Map<number, CopyableHint[]>;
 };
 
-/** 2× A4 is about 144 dpi; measured better than 216 dpi on a real Bangla scan, so it stays. */
+/** 2× scale kept as the default helper baseline for table-overlay unit tests. */
 export const RENDER_SCALE = 2;
+/** 3× A4 (~216 dpi) with gentle contrast empirically beats 144 dpi on thin Bangla matras and @ signs. */
+export const SCAN_SCALE = 3;
 /** PSM 11: text in no particular order, which is how a table crop should be read. */
 const SPARSE_TEXT = 11 as unknown as PSM;
 const BENGALI = /[\u0980-\u09FF]/;
@@ -127,7 +131,8 @@ function enhanceCanvasForOcr(source: HTMLCanvasElement): HTMLCanvasElement {
   const { data } = image;
   for (let i = 0; i < data.length; i += 4) {
     const lum = Math.round(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]);
-    const stretched = lum >= 205 ? 255 : lum <= 55 ? 0 : Math.round(((lum - 55) / 150) * 255);
+    // Gentle stretch (28..218) keeps thin matra stems and "@" glyphs intact without blowing out paper texture.
+    const stretched = lum >= 218 ? 255 : lum <= 28 ? 0 : Math.round(((lum - 28) / 190) * 255);
     data[i] = stretched;
     data[i + 1] = stretched;
     data[i + 2] = stretched;
@@ -185,10 +190,10 @@ function stripCellUnderline(context: CanvasRenderingContext2D, width: number, he
   }
 }
 
-/** Scores an email cell candidate so a single-@ clean address beats multi-@ or symbol noise. */
+/** Scores an email cell candidate so a single-@ clean address beats multi-@ or symbol noise without favoring underline-inflated length. */
 function emailReadScore(text: string): number {
   const atCount = (text.match(/@/g) ?? []).length;
-  const letters = (text.match(/[A-Za-z]/g) ?? []).length;
+  const letters = Math.min((text.match(/[A-Za-z]/g) ?? []).length, 14);
   const bn = (text.match(/[\u0980-\u09FF]/g) ?? []).length;
   const junk = (text.match(/[%*#?]/g) ?? []).length + (/^[0-9]{4,}/.test(text) ? 5 : 0);
   const hasAt = atCount === 1 ? 24 : atCount > 1 ? -15 : 0;
@@ -205,13 +210,14 @@ async function recognizeTablesByCell(
   grids: TableGrid[],
   pageData: unknown,
   worker: OcrWorker,
+  pixelScale = RENDER_SCALE,
 ): Promise<DetectedTable[]> {
   if (grids.length === 0) return [];
   const results: DetectedTable[] = [];
-  const toPoints = (value: number) => value / RENDER_SCALE;
+  const toPoints = (value: number) => value / pixelScale;
   try {
     for (const grid of grids) {
-      const spans = tableCellSpans(grid, RENDER_SCALE);
+      const spans = tableCellSpans(grid, pixelScale);
       const rowHeights = grid.rows.slice(1).map((edge, i) => edge - grid.rows[i]).sort((a, b) => a - b);
       const medianRowHeight = rowHeights[Math.floor(rowHeights.length / 2)] ?? 32;
 
@@ -220,8 +226,8 @@ async function recognizeTablesByCell(
         removeUnderline: boolean,
         emailMode: boolean,
       ): Promise<string> => {
-        const insetX = 3;
-        const insetY = 3;
+        const insetX = Math.max(2, Math.round(pixelScale));
+        const insetY = Math.max(2, Math.round(pixelScale));
         const rawX0 = Math.max(0, Math.round(grid.cols[span.col]) + insetX);
         const rawX1 = Math.min(canvas.width, Math.round(grid.cols[span.col + span.colSpan]) - insetX);
         const rawY0 = Math.max(0, Math.round(grid.rows[span.row]) + insetY);
@@ -229,7 +235,7 @@ async function recognizeTablesByCell(
         const srcW = rawX1 - rawX0;
         const srcH = rawY1 - rawY0;
         if (srcW < 8 || srcH < 8) return "";
-        const scale = emailMode ? 3 : 2.5;
+        const scale = pixelScale >= 3 ? (emailMode ? 2.2 : 1.75) : (emailMode ? 3 : 2.5);
         const pad = 18;
         const crop = document.createElement("canvas");
         crop.width = Math.round(srcW * scale) + pad * 2;
@@ -240,11 +246,11 @@ async function recognizeTablesByCell(
           ctx.fillStyle = "#ffffff";
           ctx.fillRect(0, 0, crop.width, crop.height);
           ctx.imageSmoothingEnabled = true;
-          ctx.filter = emailMode ? "grayscale(1) contrast(1.5)" : "grayscale(1) contrast(1.65)";
+          ctx.filter = emailMode ? "grayscale(1) contrast(1.38)" : "grayscale(1) contrast(1.32)";
           ctx.drawImage(canvas, rawX0, rawY0, srcW, srcH, pad, pad, Math.round(srcW * scale), Math.round(srcH * scale));
           ctx.filter = "none";
           if (removeUnderline) stripCellUnderline(ctx, crop.width, crop.height);
-          const singleLine = span.rowSpan === 1 && srcH <= Math.max(medianRowHeight * 1.45, 34 * RENDER_SCALE * 0.7);
+          const singleLine = span.rowSpan === 1 && srcH <= Math.max(medianRowHeight * 1.45, 34 * pixelScale * 0.7);
           await worker.setParameters({
             tessedit_pageseg_mode: (singleLine ? 7 : 6) as never,
             preserve_interword_spaces: "1",
@@ -274,11 +280,32 @@ async function recognizeTablesByCell(
           emailCols.add(entry.span.col);
         }
       }
+      const pageWords = toWords(pageData);
+      const pageCellText = (span: (typeof spans)[number]): string => {
+        const x0 = grid.cols[span.col];
+        const x1 = grid.cols[span.col + span.colSpan];
+        const y0 = grid.rows[span.row];
+        const y1 = grid.rows[span.row + span.rowSpan];
+        const tokens = pageWords
+          .filter((w) => {
+            const cx = (w.x0 + w.x1) / 2;
+            const cy = (w.top + w.bottom) / 2;
+            return cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1;
+          })
+          .sort((a, b) => a.x0 - b.x0)
+          .map((w) => w.text);
+        return repairOcrText(cellText(tokens));
+      };
       const cells = [];
       for (const entry of initial) {
-        if (entry.span.row > 0 && emailCols.has(entry.span.col) && !/[A-Za-z]{4,}@[A-Za-z]{2,}/.test(entry.text)) {
+        if (entry.span.row > 0 && emailCols.has(entry.span.col)) {
+          // Always re-read email cells with underline stripping so hyperlink underlines cannot sever descenders (g, j, p, y).
           const retry = await readOneCell(entry.span, true, true);
-          const bestText = emailReadScore(retry) > emailReadScore(entry.text) ? retry : entry.text;
+          const fullPage = pageCellText(entry.span);
+          let bestText = emailReadScore(retry) > emailReadScore(entry.text) ? retry : entry.text;
+          if (/@/.test(fullPage) && emailReadScore(fullPage) >= emailReadScore(bestText)) {
+            bestText = fullPage;
+          }
           cells.push({ ...entry.span, text: bestText });
         } else {
           cells.push({ ...entry.span, text: entry.text });
@@ -315,21 +342,25 @@ export async function ocrPages(
   const worker = await createOcrWorker();
 
   const results: OcrPageResult[] = [];
+  const scale = SCAN_SCALE;
+  const passOrder = [1, 0, 2];
   try {
     for (const [index, pageNumber] of pageNumbers.entries()) {
       progress(`পাতা ${pageNumber} পড়া হচ্ছে`, 0.05 + (index / pageNumbers.length) * 0.9);
-      const canvas = await renderPage(pdf, pageNumber);
+      const canvas = await renderPage(pdf, pageNumber, scale);
       const enhanced = enhanceCanvasForOcr(canvas);
-      const pageHeight = canvas.height / RENDER_SCALE;
-      const grids = detectTables(grayFromCanvas(canvas), RENDER_SCALE);
+      const pageHeight = canvas.height / scale;
+      const grids = detectTables(grayFromCanvas(canvas), scale);
+      const hints = options.copyableByPage?.get(pageNumber) ?? [];
       let best: OcrPageResult | null = null;
       const readings: OcrPageResult[] = [];
       const raws: unknown[] = [];
       try {
         for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-          await worker.setParameters(PASSES[attempt].options);
+          const passIndex = passOrder[attempt] ?? attempt;
+          await worker.setParameters(PASSES[passIndex].options);
           const { data } = await worker.recognize(enhanced, {}, { blocks: true });
-          const lines = toLines(data, enhanced.height, enhanced.width).map((line) => ({
+          const lines = toLines(data, enhanced.height, enhanced.width, scale).map((line) => ({
             ...line,
             text: repairOcrText(line.text),
             spans: line.spans.map((span) => ({ ...span, text: repairOcrText(span.text) })),
@@ -358,7 +389,7 @@ export async function ocrPages(
         if (best) {
           const bestIndex = readings.indexOf(best);
           const tables =
-            grids.length > 0 ? await recognizeTablesByCell(canvas, grids, raws[bestIndex], worker) : [];
+            grids.length > 0 ? await recognizeTablesByCell(canvas, grids, raws[bestIndex], worker, scale) : [];
           best = { ...best, tables };
 
           const missed = readings.filter((_, other) => other !== bestIndex).flatMap((reading) => reading.lines);
@@ -369,7 +400,7 @@ export async function ocrPages(
             }
           }
 
-          const masked = maskLeaders(enhanced, best.lines);
+          const masked = maskLeaders(enhanced, best.lines, scale);
           if (masked && masked.width > 0 && masked.height > 0) {
             let reread: Awaited<ReturnType<OcrWorker["recognize"]>>;
             try {
@@ -380,14 +411,14 @@ export async function ocrPages(
               masked.width = 0;
               masked.height = 0;
             }
-            const lines = preferMaskedLines(best.lines, toLines(reread.data, enhanced.height, enhanced.width));
+            const lines = preferMaskedLines(best.lines, toLines(reread.data, enhanced.height, enhanced.width, scale));
             if (lines !== best.lines) {
               best = { ...best, lines };
             }
           }
 
           if (needsLowerBand(best.lines, pageHeight)) {
-            const extra = await readLowerBand(enhanced, best.lines, worker);
+            const extra = await readLowerBand(enhanced, best.lines, worker, scale);
             if (extra.length > 0) {
               const lines = mergeLines(
                 best.lines,
@@ -399,7 +430,7 @@ export async function ocrPages(
 
           const recovered: TextLine[] = [];
           for (const band of findGapBands(best.lines, pageHeight)) {
-            const read = await readGapBand(enhanced, band, worker);
+            const read = await readGapBand(enhanced, band, worker, scale);
             recovered.push(...holeLines(band, read));
           }
           if (recovered.length > 0) {
@@ -410,7 +441,24 @@ export async function ocrPages(
             best = { ...best, lines };
           }
 
-          const emailFixed = await repairEmailLines(canvas, best.lines, worker);
+          if (hints.length > 0) {
+            const bandLines = await readMissedHintBands(canvas, best.lines, hints, worker, scale);
+            if (bandLines.length > 0) {
+              best = {
+                ...best,
+                lines: mergeLines(
+                  best.lines,
+                  bandLines.map((line) => ({ ...line, text: repairOcrText(line.text) })),
+                ),
+              };
+            }
+            const fused = mergeCopyableHints(best.lines, hints);
+            if (fused !== best.lines) {
+              best = { ...best, lines: fused };
+            }
+          }
+
+          const emailFixed = await repairEmailLines(canvas, best.lines, worker, scale);
           if (emailFixed !== best.lines) {
             best = { ...best, lines: emailFixed };
           }
@@ -473,7 +521,7 @@ function lineBody(text: string): string {
  * than that, 24 px or longer and starting right after text, is a leader. Blanking those columns
  * leaves the entry behind them readable on its own.
  */
-export function maskLeaders(canvas: HTMLCanvasElement, lines: TextLine[]): HTMLCanvasElement | null {
+export function maskLeaders(canvas: HTMLCanvasElement, lines: TextLine[], scale = RENDER_SCALE): HTMLCanvasElement | null {
   if (canvas.width <= 0 || canvas.height <= 0) return null;
   const masked = document.createElement("canvas");
   masked.width = canvas.width;
@@ -488,9 +536,13 @@ export function maskLeaders(canvas: HTMLCanvasElement, lines: TextLine[]): HTMLC
   const image = context.getImageData(0, 0, masked.width, masked.height);
   const { data, width, height } = image;
   let runs = 0;
+  const maxDotHeight = Math.max(3, Math.round(scale * 1.5));
+  const minRun = Math.round(12 * scale);
+  const minDots = Math.round(3 * scale);
+  const lookBehind = Math.round(6 * scale);
   for (const line of lines) {
-    const top = Math.max(0, Math.round(height - (line.y + line.size) * RENDER_SCALE) - 2);
-    const bottom = Math.min(height - 1, Math.round(height - line.y * RENDER_SCALE) + 2);
+    const top = Math.max(0, Math.round(height - (line.y + line.size) * scale) - 2);
+    const bottom = Math.min(height - 1, Math.round(height - line.y * scale) + 2);
     if (bottom - top < 4) continue;
     const tall: number[] = [];
     for (let x = 0; x < width; x += 1) {
@@ -507,17 +559,17 @@ export function maskLeaders(canvas: HTMLCanvasElement, lines: TextLine[]): HTMLC
       tall.push(longest);
     }
     for (let start = 0; start < tall.length; ) {
-      if (tall[start] > 3) {
+      if (tall[start] > maxDotHeight) {
         start += 1;
         continue;
       }
       let end = start;
-      while (end < tall.length && tall[end] <= 3) end += 1;
+      while (end < tall.length && tall[end] <= maxDotHeight) end += 1;
       let dots = 0;
       for (let x = start; x < end; x += 1) if (tall[x] >= 1) dots += 1;
       let afterText = false;
-      for (let x = Math.max(0, start - 12); x < start; x += 1) if (tall[x] > 3) afterText = true;
-      if (end - start >= 24 && dots >= 6 && afterText) {
+      for (let x = Math.max(0, start - lookBehind); x < start; x += 1) if (tall[x] > maxDotHeight) afterText = true;
+      if (end - start >= minRun && dots >= minDots && afterText) {
         for (let x = start; x < end; x += 1) {
           for (let y = top; y <= bottom; y += 1) {
             const at = (y * width + x) * 4;
@@ -718,9 +770,9 @@ async function readLowerBand(
   canvas: HTMLCanvasElement,
   lines: TextLine[],
   worker: OcrWorker,
+  scale = RENDER_SCALE,
 ): Promise<TextLine[]> {
   if (canvas.width <= 0 || canvas.height <= 0) return [];
-  const scale = RENDER_SCALE;
   const lowest = Math.min(...lines.map((line) => line.y));
   const top = Math.max(0, Math.round(canvas.height - (lowest + 8) * scale));
   const height = canvas.height - top;
@@ -736,7 +788,7 @@ async function readLowerBand(
     const { data } = await worker.recognize(band, {}, { blocks: true });
     await worker.setParameters(PASSES[0].options);
     const shift = (canvas.height - top - height) / scale;
-    return toLines(data, height).map((line) => ({ ...line, y: line.y + shift }));
+    return toLines(data, height, canvas.width, scale).map((line) => ({ ...line, y: line.y + shift }));
   } finally {
     band.width = 0;
     band.height = 0;
@@ -889,11 +941,25 @@ export function findGapBands(lines: TextLine[], pageHeight: number): GapBand[] {
  * Lines read from a crop that was drawn at twice the page's resolution again, so their boxes are
  * twice as large; this puts them back on the page's own scale and into page points.
  */
-export function cropLines(data: unknown, cropPixelsTall: number, shift: number): TextLine[] {
-  return toLines(data, cropPixelsTall * 2).map((line) => ({
+export function cropLines(data: unknown, cropPixelsTall: number, shift: number, scale = RENDER_SCALE): TextLine[] {
+  return toLines(data, cropPixelsTall * 2, 595 * scale * 2, scale).map((line) => ({
     ...line,
+    x0: line.x0 / 2,
+    x1: line.x1 / 2,
     y: shift + line.y / 2,
     size: Math.max(7, line.size / 2),
+    spans: line.spans.map((span) => ({
+      ...span,
+      x: span.x / 2,
+      width: span.width / 2,
+      y: shift + span.y / 2,
+      size: Math.max(7, span.size / 2),
+    })),
+    cells: line.cells.map((cell) => ({
+      ...cell,
+      x0: cell.x0 / 2,
+      x1: cell.x1 / 2,
+    })),
   }));
 }
 
@@ -901,9 +967,9 @@ async function readGapBand(
   canvas: HTMLCanvasElement,
   band: GapBand,
   worker: OcrWorker,
+  scale = RENDER_SCALE,
 ): Promise<TextLine[]> {
   if (canvas.width <= 0 || canvas.height <= 0) return [];
-  const scale = RENDER_SCALE;
   // A crop cut exactly to the hole leaves Tesseract without ascenders or descenders to work from,
   // and it reads nothing. Half a line of the entries above and below is the context it needs.
   const pad = Math.round(14 * scale);
@@ -917,7 +983,7 @@ async function readGapBand(
   try {
     const context = crop.getContext("2d", { willReadFrequently: true });
     if (!context) return [];
-    context.filter = "grayscale(1) contrast(1.9)";
+    context.filter = "grayscale(1) contrast(1.45)";
     context.drawImage(canvas, 0, top, canvas.width, height, 0, 0, crop.width, crop.height);
     const shift = (canvas.height - top - height) / scale;
     // Sparse text keeps a short entry and its printed number as one line instead of letting layout
@@ -926,7 +992,7 @@ async function readGapBand(
     for (const mode of [11, 6]) {
       await worker.setParameters({ tessedit_pageseg_mode: mode as never, preserve_interword_spaces: "1" });
       const { data } = await worker.recognize(crop, {}, { blocks: true });
-      const lines = cropLines(data, height, shift);
+      const lines = cropLines(data, height, shift, scale);
       reads.push({ mode, lines });
       if (lines.some((line) => /[\u0980-\u09FF]/.test(line.text))) break;
     }
@@ -947,14 +1013,14 @@ async function readGapBand(
       try {
         const narrowContext = narrow.getContext("2d", { willReadFrequently: true });
         if (narrowContext) {
-          narrowContext.filter = "grayscale(1) contrast(1.9)";
+          narrowContext.filter = "grayscale(1) contrast(1.45)";
           narrowContext.drawImage(canvas, 0, top, narrowSourceWidth, height, 0, 0, narrow.width, narrow.height);
           for (const mode of [7, 6]) {
             await worker.setParameters({ tessedit_pageseg_mode: mode as never, preserve_interword_spaces: "1" });
             const { data } = await worker.recognize(narrow, {}, { blocks: true });
-            const lines = cropLines(data, height, shift)
-              .filter((line) => expected.includes(entryNumber(line.text) ?? ""))
-              .map((line) => ({ ...line, x0: line.x0 / 2, x1: line.x1 / 2 }));
+            const lines = cropLines(data, height, shift, scale).filter((line) =>
+              expected.includes(entryNumber(line.text) ?? ""),
+            );
             if (lines.some((line) => /[\u0980-\u09FF]/.test(line.text))) {
               reads.push({ mode, lines });
               break;
@@ -974,8 +1040,184 @@ async function readGapBand(
   }
 }
 
-const EMAIL_LINE = /(ই[- ]?মেইল|e-?mail)/i;
-const EMAIL_ADDRESS = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
+/**
+ * Fuses trustworthy copyable hints extracted from the original PDF text layer into OCR lines:
+ * inserts missed clean Unicode lines, restores clean email addresses on labeled lines, and repairs
+ * garbled mixed-script acronym tokens (such as "চ139-এ" -> "PDS-এ") at matching coordinates.
+ */
+export function mergeCopyableHints(lines: TextLine[], hints: CopyableHint[]): TextLine[] {
+  if (hints.length === 0) return lines;
+  const out = [...lines];
+  let changed = false;
+  const nearLineIndex = (y: number, size: number) => {
+    const tolerance = Math.max(8, size * 0.9);
+    let bestIndex = -1;
+    let bestDist = Infinity;
+    for (let i = 0; i < out.length; i += 1) {
+      const dist = Math.abs(out[i].y - y);
+      if (dist <= tolerance && dist < bestDist) {
+        bestDist = dist;
+        bestIndex = i;
+      }
+    }
+    return bestIndex;
+  };
+
+  for (const hint of hints) {
+    if (hint.kind === "unicode") {
+      const idx = nearLineIndex(hint.y, hint.size);
+      if (idx < 0) {
+        out.push({
+          spans: [{ text: hint.text, x: hint.x0, width: Math.max(20, hint.x1 - hint.x0), y: hint.y, size: hint.size, bold: false }],
+          cells: [{ text: hint.text, x0: hint.x0, x1: hint.x1 }],
+          text: hint.text,
+          x0: hint.x0,
+          x1: hint.x1,
+          y: hint.y,
+          size: hint.size,
+          bold: false,
+          align: "left",
+        });
+        changed = true;
+      } else if (looksBroken(out[idx].text) && bengaliLetters(hint.text) > bengaliLetters(out[idx].text)) {
+        out[idx] = { ...out[idx], text: hint.text };
+        changed = true;
+      }
+    } else if (hint.kind === "email") {
+      if (out.some((line) => line.text.toLowerCase().includes(hint.text))) continue;
+      const idx = nearLineIndex(hint.y, hint.size);
+      if (idx >= 0 && EMAIL_LINE.test(out[idx].text) && !EMAIL_ADDRESS.test(out[idx].text)) {
+        out[idx] = { ...out[idx], text: replaceEmailInLine(out[idx].text, hint.text) };
+        changed = true;
+      }
+    } else if (hint.kind === "url") {
+      const domain = hint.text.replace(/^https?:\/\//i, "");
+      if (out.some((line) => line.text.toLowerCase().includes(domain))) continue;
+      const idx = nearLineIndex(hint.y, hint.size);
+      if (idx < 0) {
+        out.push({
+          spans: [{ text: hint.text, x: hint.x0, width: Math.max(40, hint.x1 - hint.x0), y: hint.y, size: hint.size, bold: false }],
+          cells: [{ text: hint.text, x0: hint.x0, x1: hint.x1 }],
+          text: hint.text,
+          x0: hint.x0,
+          x1: hint.x1,
+          y: hint.y,
+          size: hint.size,
+          bold: false,
+          align: "center",
+        });
+        changed = true;
+      }
+    } else if (hint.kind === "acronym") {
+      const idx = nearLineIndex(hint.y, hint.size);
+      if (idx < 0) continue;
+      const current = out[idx].text;
+      if (new RegExp(`(?<![A-Za-z])${hint.text}(?![A-Za-z])`).test(current)) continue;
+      const patched = current.replace(/\S+/g, (word) => {
+        const leading = /^([([{'"‘“]+)/.exec(word)?.[1] ?? "";
+        const trailing = /((?:[-–—](?:এ|এর|তে|কে|র|সহ|সমূহ))?[)\]}'",;:.!?।’”]*)$/u.exec(word)?.[1] ?? "";
+        const core = word.slice(leading.length, trailing ? word.length - trailing.length : undefined);
+        if (!core || core.length > 9) return word;
+        const mixedGarble =
+          /[\u0980-\u09FF][0-9]|[0-9][\u0980-\u09FF]|[A-Za-z][0-9][A-Za-z0-9]*/.test(core) &&
+          !/^[০-৯0-9./-]+$/.test(core);
+        const nearX =
+          out[idx].cells.some(
+            (cell) =>
+              cell.text.includes(core) &&
+              cell.x1 >= hint.x0 - 18 &&
+              cell.x0 <= hint.x1 + 18 &&
+              (/[0-9A-Za-z]{2,}/.test(core) || mixedGarble),
+          ) ?? false;
+        if (mixedGarble || nearX) {
+          return `${leading}${hint.text}${trailing}`;
+        }
+        return word;
+      });
+      if (patched !== current) {
+        out[idx] = { ...out[idx], text: patched };
+        changed = true;
+      }
+    }
+  }
+  return changed ? out : lines;
+}
+
+/**
+ * Crops any printed text-layer band from the PDF that whole-page OCR missed completely (e.g. an
+ * underlined website header), strips underline rules, and re-reads just that strip at 2× crop zoom.
+ */
+async function readMissedHintBands(
+  canvas: HTMLCanvasElement,
+  lines: TextLine[],
+  hints: CopyableHint[],
+  worker: OcrWorker,
+  scale = RENDER_SCALE,
+): Promise<TextLine[]> {
+  if (canvas.width <= 0 || canvas.height <= 0 || hints.length === 0) return [];
+  const pageHeight = canvas.height / scale;
+  const bandHints = hints.filter(
+    (hint) =>
+      (hint.kind === "band" || hint.kind === "url" || hint.kind === "email") &&
+      hint.y > pageHeight * 0.05 &&
+      hint.y < pageHeight * 0.96 &&
+      hint.x1 - hint.x0 >= 24 &&
+      !lines.some((line) => Math.abs(line.y - hint.y) <= Math.max(9, hint.size * 0.9)),
+  );
+  if (bandHints.length === 0) return [];
+
+  const groups: Array<{ y: number; size: number }> = [];
+  for (const hint of bandHints.sort((a, b) => b.y - a.y)) {
+    const prev = groups[groups.length - 1];
+    if (prev && Math.abs(prev.y - hint.y) <= 10) {
+      prev.size = Math.max(prev.size, hint.size);
+    } else {
+      groups.push({ y: hint.y, size: hint.size });
+    }
+    if (groups.length >= 6) break;
+  }
+
+  const found: TextLine[] = [];
+  for (const band of groups) {
+    const pad = Math.round(Math.max(12, band.size * 1.4) * scale);
+    const centerPx = canvas.height - band.y * scale;
+    const top = Math.max(0, Math.round(centerPx - pad));
+    const bottom = Math.min(canvas.height, Math.round(centerPx + pad));
+    const height = bottom - top;
+    if (height < 12) continue;
+    const crop = document.createElement("canvas");
+    crop.width = canvas.width * 2;
+    crop.height = height * 2;
+    try {
+      const ctx = crop.getContext("2d", { willReadFrequently: true });
+      if (!ctx) continue;
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, crop.width, crop.height);
+      ctx.imageSmoothingEnabled = true;
+      ctx.filter = "grayscale(1) contrast(1.32)";
+      ctx.drawImage(canvas, 0, top, canvas.width, height, 0, 0, crop.width, crop.height);
+      ctx.filter = "none";
+      stripCellUnderline(ctx, crop.width, crop.height);
+      await worker.setParameters({ tessedit_pageseg_mode: 6 as never, preserve_interword_spaces: "1" });
+      const { data } = await worker.recognize(crop, {}, { blocks: true });
+      await worker.setParameters(PASSES[0].options);
+      const shift = (canvas.height - top - height) / scale;
+      for (const line of cropLines(data, height, shift, scale)) {
+        if (Math.abs(line.y - band.y) > Math.max(12, band.size * 1.6)) continue;
+        if (bengaliLetters(line.text) >= 3 || /[a-z0-9.-]+\.[a-z]{2,}/i.test(line.text) || EMAIL_ADDRESS.test(line.text)) {
+          found.push(line);
+        }
+      }
+    } finally {
+      crop.width = 0;
+      crop.height = 0;
+    }
+  }
+  return found;
+}
+
+const EMAIL_LINE = /(?:^|\s)(?:ই[- ]?মেইল|e-?mail)(?!ে)\s*[:\-–—]/i;
+const EMAIL_ADDRESS = /[A-Za-z0-9._%+-]+@[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*(?:\.[A-Za-z0-9]+)*\.[A-Za-z]{2,}/;
 
 /** Keeps the line's label and swaps its ruined tail for an address the line read actually gave. */
 export function replaceEmailInLine(text: string, email: string): string {
@@ -986,41 +1228,41 @@ export function replaceEmailInLine(text: string, email: string): string {
 
 /**
  * A form's signature block prints "ই-মেইল: info@…", and a full-page pass can return that line as
- * "ই-মেইল-17)07)…". Re-reading just that line at 2× recovers the address; a line that still has no
- * valid address keeps its original text rather than guessing one.
+ * "ই-মেইল-17)07)…". Re-reading just that line at zoomed resolution recovers the address; a line
+ * that still has no valid address keeps its original text rather than guessing one.
  */
 async function repairEmailLines(
   canvas: HTMLCanvasElement,
   lines: TextLine[],
   worker: OcrWorker,
+  scale = RENDER_SCALE,
 ): Promise<TextLine[]> {
   if (canvas.width <= 0 || canvas.height <= 0) return lines;
   const targets = lines.filter((line) => EMAIL_LINE.test(line.text) && !EMAIL_ADDRESS.test(line.text));
   if (targets.length === 0) return lines;
-  const scale = RENDER_SCALE;
   const repaired = [...lines];
   let changed = false;
   for (const line of targets) {
-    const left = Math.max(0, Math.round(line.x0 * scale) - 12);
-    const right = Math.min(canvas.width, Math.round(line.x1 * scale) + 28);
+    const left = Math.max(0, Math.round(line.x0 * scale) - Math.round(6 * scale));
+    const right = Math.min(canvas.width, Math.round(line.x1 * scale) + Math.round(16 * scale));
     const top = Math.max(0, Math.round(canvas.height - (line.y + line.size * 1.8) * scale));
     const bottom = Math.min(canvas.height, Math.round(canvas.height - (line.y - line.size * 0.9) * scale));
     const width = right - left;
     const height = bottom - top;
     if (width < 20 || height < 8) continue;
-    const up = 3;
+    const up = scale >= 3 ? 2.2 : 3;
     const pad = 20;
     const crop = document.createElement("canvas");
-    crop.width = width * up + pad * 2;
-    crop.height = height * up + pad * 2;
+    crop.width = Math.round(width * up) + pad * 2;
+    crop.height = Math.round(height * up) + pad * 2;
     try {
       const context = crop.getContext("2d", { willReadFrequently: true });
       if (!context) continue;
       context.fillStyle = "#ffffff";
       context.fillRect(0, 0, crop.width, crop.height);
       context.imageSmoothingEnabled = true;
-      context.filter = "grayscale(1) contrast(1.45)";
-      context.drawImage(canvas, left, top, width, height, pad, pad, width * up, height * up);
+      context.filter = "grayscale(1) contrast(1.32)";
+      context.drawImage(canvas, left, top, width, height, pad, pad, Math.round(width * up), Math.round(height * up));
       context.filter = "none";
       stripCellUnderline(context, crop.width, crop.height);
       await worker.setParameters({ tessedit_pageseg_mode: 7 as never, preserve_interword_spaces: "1" });
@@ -1029,30 +1271,44 @@ async function repairEmailLines(
       const rawText = (data.text ?? "").replace(/\s*@\s*/g, "@").replace(/\s*\.\s*/g, ".");
       let found = EMAIL_ADDRESS.exec(rawText)?.[0];
       if (!found && width > 60) {
-        // Re-crop starting just past "ই-মেইল" without slicing into the address prefix.
-        const skip = Math.min(Math.round(width * 0.14), Math.round(14 * scale));
-        const tailCrop = document.createElement("canvas");
-        tailCrop.width = Math.max(20, (width - skip) * up + pad * 2);
-        tailCrop.height = crop.height;
-        try {
-          const tctx = tailCrop.getContext("2d", { willReadFrequently: true });
-          if (tctx) {
-            tctx.fillStyle = "#ffffff";
-            tctx.fillRect(0, 0, tailCrop.width, tailCrop.height);
-            tctx.imageSmoothingEnabled = true;
-            tctx.filter = "grayscale(1) contrast(1.45)";
-            tctx.drawImage(canvas, left + skip, top, width - skip, height, pad, pad, (width - skip) * up, height * up);
-            tctx.filter = "none";
-            stripCellUnderline(tctx, tailCrop.width, tailCrop.height);
-            await worker.setParameters({ tessedit_pageseg_mode: 7 as never, preserve_interword_spaces: "1" });
-            const tailRead = await worker.recognize(tailCrop, {}, { blocks: true });
-            await worker.setParameters(PASSES[0].options);
-            const tailRaw = (tailRead.data.text ?? "").replace(/\s*@\s*/g, "@").replace(/\s*\.\s*/g, ".");
-            found = EMAIL_ADDRESS.exec(tailRaw)?.[0];
+        // Re-crop starting just past "ই-মেইল" across several offsets/contrast profiles without slicing into the address.
+        for (const frac of [0.16, 0.24]) {
+          if (found) break;
+          const skip = Math.min(Math.round(width * frac), Math.round(28 * scale));
+          if (width - skip < 24) continue;
+          const tailCrop = document.createElement("canvas");
+          tailCrop.width = Math.max(20, Math.round((width - skip) * up) + pad * 2);
+          tailCrop.height = crop.height;
+          try {
+            const tctx = tailCrop.getContext("2d", { willReadFrequently: true });
+            if (tctx) {
+              tctx.fillStyle = "#ffffff";
+              tctx.fillRect(0, 0, tailCrop.width, tailCrop.height);
+              tctx.imageSmoothingEnabled = true;
+              tctx.filter = "grayscale(1) contrast(1.35)";
+              tctx.drawImage(
+                canvas,
+                left + skip,
+                top,
+                width - skip,
+                height,
+                pad,
+                pad,
+                Math.round((width - skip) * up),
+                Math.round(height * up),
+              );
+              tctx.filter = "none";
+              stripCellUnderline(tctx, tailCrop.width, tailCrop.height);
+              await worker.setParameters({ tessedit_pageseg_mode: 7 as never, preserve_interword_spaces: "1" });
+              const tailRead = await worker.recognize(tailCrop, {}, { blocks: true });
+              await worker.setParameters(PASSES[0].options);
+              const tailRaw = (tailRead.data.text ?? "").replace(/\s*@\s*/g, "@").replace(/\s*\.\s*/g, ".");
+              found = EMAIL_ADDRESS.exec(tailRaw)?.[0];
+            }
+          } finally {
+            tailCrop.width = 0;
+            tailCrop.height = 0;
           }
-        } finally {
-          tailCrop.width = 0;
-          tailCrop.height = 0;
         }
       }
       if (!found) continue;
@@ -1125,13 +1381,17 @@ type OcrPage = {
 /** Gaps wider than this fraction of the line height are column separators, not word spaces. */
 const CELL_GAP_RATIO = 0.9;
 
-function lineCells(words: NonNullable<OcrLine["words"]>, height: number): Array<{ text: string; x0: number; x1: number }> {
+function lineCells(
+  words: NonNullable<OcrLine["words"]>,
+  height: number,
+  scale = RENDER_SCALE,
+): Array<{ text: string; x0: number; x1: number }> {
   const boxes = words
     .filter((word) => (word.text ?? "").trim() && word.bbox)
     .map((word) => ({
       text: (word.text ?? "").trim(),
-      x0: word.bbox!.x0 / RENDER_SCALE,
-      x1: word.bbox!.x1 / RENDER_SCALE,
+      x0: word.bbox!.x0 / scale,
+      x1: word.bbox!.x1 / scale,
     }))
     .sort((left, right) => left.x0 - right.x0);
   const cells: Array<{ text: string; x0: number; x1: number }> = [];
@@ -1265,7 +1525,12 @@ export function tablesFromGray(gray: GrayImage, data: unknown): DetectedTable[] 
   return tablesFromWords(grids, toWords(data));
 }
 
-export function toLines(data: unknown, canvasHeight: number, canvasWidth = 595 * RENDER_SCALE): TextLine[] {
+export function toLines(
+  data: unknown,
+  canvasHeight: number,
+  canvasWidth = 595 * RENDER_SCALE,
+  scale = RENDER_SCALE,
+): TextLine[] {
   const page = data as OcrPage;
   const lines: OcrLine[] =
     page.lines ?? page.blocks?.flatMap((block) => block.paragraphs?.flatMap((paragraph) => paragraph.lines ?? []) ?? []) ?? [];
@@ -1281,12 +1546,12 @@ export function toLines(data: unknown, canvasHeight: number, canvasWidth = 595 *
     return Math.max(1, line.bbox!.y1 - line.bbox!.y0);
   };
   const heights = usable.map(lineHeight).sort((a, b) => a - b);
-  const medianHeight = heights.length > 0 ? heights[Math.floor(heights.length / 2)] : 20;
+  const medianHeight = heights.length > 0 ? heights[Math.floor(heights.length / 2)] : 10 * scale;
   const sizeOf = (height: number): number => {
     const ratio = Math.min(1.5, Math.max(0.75, height / medianHeight));
-    return Math.max(7, (medianHeight / RENDER_SCALE) * 0.82 * ratio);
+    return Math.max(7, (medianHeight / scale) * 0.82 * ratio);
   };
-  const pageWidthPt = canvasWidth / RENDER_SCALE;
+  const pageWidthPt = canvasWidth / scale;
   const pageCenterPt = pageWidthPt / 2;
   const bengaliLinesCount = usable.filter((line) => BENGALI.test(line.text ?? "")).length;
   return usable
@@ -1300,12 +1565,13 @@ export function toLines(data: unknown, canvasHeight: number, canvasWidth = 595 *
       if (tokens.length >= 3 && avgTokenLen <= 2.3 && !/[\u0980-\u09FF]{3,}|[A-Za-z]{4,}/.test(text)) return null;
       if (/^[A-Za-z]{1,5}\)$/.test(text)) return null;
       if (bengaliLinesCount >= 6 && /^[A-Za-z.,:;)]{1,4}$/.test(text)) return null;
+      if (bengaliLinesCount >= 6 && /^(?:[a-z]{1,4}|[A-Za-z]{2,4})\s+(?:[a-z]{2,4}|[০-৯0-9])$/.test(text)) return null;
       const height = lineHeight(line);
       const span: TextSpan = {
         text,
-        x: box.x0 / RENDER_SCALE,
-        width: (box.x1 - box.x0) / RENDER_SCALE,
-        y: canvasHeight / RENDER_SCALE - box.y1 / RENDER_SCALE,
+        x: box.x0 / scale,
+        width: (box.x1 - box.x0) / scale,
+        y: canvasHeight / scale - box.y1 / scale,
         size: sizeOf(height),
         bold: false,
       };
@@ -1317,7 +1583,7 @@ export function toLines(data: unknown, canvasHeight: number, canvasWidth = 595 *
         Math.abs(lineCenterPt - pageCenterPt) <= pageWidthPt * 0.055;
       const align = isCentered ? "center" : bangla && span.width > pageWidthPt * 0.52 ? "justify" : "left";
       // Words carry their own boxes, so a table row becomes real cells instead of one long line.
-      const cells = line.words && line.words.length > 1 ? lineCells(line.words, height / RENDER_SCALE) : [{ text, x0: span.x, x1: span.x + span.width }];
+      const cells = line.words && line.words.length > 1 ? lineCells(line.words, height / scale, scale) : [{ text, x0: span.x, x1: span.x + span.width }];
       return {
         spans: [span],
         cells,
