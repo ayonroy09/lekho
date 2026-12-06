@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import JSZip from "jszip";
 import { convertPdf } from "@/lib/conversion";
 import { buildBlocks } from "@/lib/conversion/layout";
-import type { TextLine } from "@/lib/conversion/extract";
-import { ocrAssetPath } from "@/lib/conversion/ocr";
+import { extractCopyableHints, type TextLine } from "@/lib/conversion/extract";
+import { mergeCopyableHints, ocrAssetPath, SCAN_SCALE, toLines } from "@/lib/conversion/ocr";
 import { repairOcrText } from "@/lib/conversion/ocr-repair";
 
 const fixture = readFileSync("tests/fixtures/bangla-sample.pdf");
@@ -195,5 +195,81 @@ describe("a second reading of the same printed line", () => {
     const paragraphs = blocks.filter((b) => b.kind === "paragraph").map((b) => b.text);
     expect(paragraphs.some((p) => p.includes("দাপ্তরিক কার্যক্রম") && p.includes("মানবসম্পদ ব্যবস্থাপনা"))).toBe(true);
     expect(paragraphs.some((p) => p.includes("শিক্ষাগত যোগ্যতা") && p.includes("ডিজিএনএম (DGNM)"))).toBe(true);
+  });
+
+  it("extracts valid copyable PDF hints, rejects garbled emails, and fuses acronyms/lines into 3x OCR output", () => {
+    const fakeLine = (text: string, y: number, x0 = 86, x1 = 420): TextLine => ({
+      spans: [{ text, x: x0, width: x1 - x0, y, size: 10, bold: false }],
+      cells: [{ text, x0, x1 }],
+      text,
+      x0,
+      x1,
+      y,
+      size: 10,
+      bold: false,
+      align: "left",
+    });
+
+    const hints = extractCopyableHints([
+      fakeLine("www.dgnm.gov.bd", 722, 260, 350),
+      fakeLine("PMIS system Personal PDS.!r (DGNM)", 665, 95, 280),
+      fakeLine("svlh6tdivodo@.oor.bd", 493, 280, 420),
+      fakeLine("PDS হালনাগাদ সংক্রান্ত", 346, 86, 260),
+      fakeLine("নার্সিং ও মিডওয়াইফারি অধিদপ্তরের বিজ্ঞপ্তি", 600, 72, 340),
+    ]);
+
+    expect(hints.some((h) => h.kind === "url" && h.text === "www.dgnm.gov.bd")).toBe(true);
+    expect(hints.some((h) => h.kind === "acronym" && h.text === "PMIS")).toBe(true);
+    expect(hints.some((h) => h.kind === "acronym" && h.text === "PDS")).toBe(true);
+    expect(hints.some((h) => h.kind === "acronym" && h.text === "DGNM")).toBe(true);
+    expect(hints.some((h) => h.kind === "unicode" && h.text.includes("মিডওয়াইফারি"))).toBe(true);
+    expect(hints.some((h) => h.kind === "email")).toBe(false);
+
+    const fused = mergeCopyableHints([line("লিয়েনের তথ্য আবশ্যিকভাবে চ139-এ হালনাগাদ করতে হবে", 346)], hints);
+    expect(fused.some((item) => item.text.includes("PDS-এ"))).toBe(true);
+    expect(fused.some((item) => item.text === "www.dgnm.gov.bd")).toBe(true);
+    expect(fused.some((item) => item.text.includes("মিডওয়াইফারি"))).toBe(true);
+
+    const scaled = toLines(
+      {
+        lines: [
+          {
+            text: "গণপ্রজাতন্ত্রী বাংলাদেশ সরকার",
+            bbox: { x0: 180 * SCAN_SCALE, y0: 42 * SCAN_SCALE, x1: 410 * SCAN_SCALE, y1: 60 * SCAN_SCALE },
+            words: [
+              { text: "গণপ্রজাতন্ত্রী", bbox: { x0: 180 * SCAN_SCALE, y0: 42 * SCAN_SCALE, x1: 270 * SCAN_SCALE, y1: 60 * SCAN_SCALE } },
+              { text: "বাংলাদেশ", bbox: { x0: 280 * SCAN_SCALE, y0: 42 * SCAN_SCALE, x1: 350 * SCAN_SCALE, y1: 60 * SCAN_SCALE } },
+              { text: "সরকার", bbox: { x0: 360 * SCAN_SCALE, y0: 42 * SCAN_SCALE, x1: 410 * SCAN_SCALE, y1: 60 * SCAN_SCALE } },
+            ],
+          },
+        ],
+      },
+      842 * SCAN_SCALE,
+      595 * SCAN_SCALE,
+      SCAN_SCALE,
+    );
+    expect(scaled).toHaveLength(1);
+    expect(Math.round(scaled[0].x0)).toBe(180);
+    expect(Math.round(scaled[0].y)).toBe(842 - 60);
+  });
+
+  it("repairs PDS-93, চ139-এ, signature email prefix noise, and comma list sequences", () => {
+    const raw = [
+      "তারিখঃ ১৫/১১/২০২৬ sre",
+      "PDS-93 তথ্য হালমাগাদ এবং চ139-এ সংযুক্ত করুন",
+      "১. সহকারী পরিচালক (নার্সিং), বিভাগীয় পরিচালক;",
+      "২১, অধাক্ষ, নার্সিং কলেজ / নার্সিং ইনস্টিটিউট",
+      "১৯. সেবা তদত্ত্বাবধায়ক/উপসেবা তত্তাবধায়ক",
+      "২৭, প্রশাসনিক কর্মকর্তা (সকল), অফিসারী ও কো-অর্ডিনেটরী",
+      "2.c%a-info@dgnm.gov.bd",
+    ].join("\n");
+    const fixed = repairOcrText(raw);
+    expect(fixed).toContain("১৫/১১/২০২৬ খ্রিষ্টাব্দ");
+    expect(fixed).toContain("PDS-এ তথ্য হালনাগাদ এবং PDS-এ");
+    expect(fixed).toContain("১. সহকারী পরিচালক");
+    expect(fixed).toContain("২. অধ্যক্ষ");
+    expect(fixed).toContain("৩. সেবা তত্ত্বাবধায়ক/উপসেবা তত্ত্বাবধায়ক");
+    expect(fixed).toContain("৪. প্রশাসনিক কর্মকর্তা (সকল), অফিসার ও কো-অর্ডিনেটর");
+    expect(fixed).toContain("ই-মেইল: info@dgnm.gov.bd");
   });
 });

@@ -206,4 +206,17 @@ describe("dotted leaders", () => {
     expect(stripLeaders("সকল তথ্য স্পষ্ট ও পাঠযোগ্য PDF আকারে")).toBe("সকল তথ্য স্পষ্ট ও পাঠযোগ্য PDF আকারে");
     expect(stripLeaders("পত্রটি ওয়েবসাইটে প্রকাশের জন্য অনুরোধসহ)।")).toBe("পত্রটি ওয়েবসাইটে প্রকাশের জন্য অনুরোধসহ)।");
   });
+
+  it("drops 3x PSM-6 dotted-leader artifacts and bracketed repeated zeros without eating real text", () => {
+    expect(stripLeaders("৩. পরিচালক, মেডিকেল কলেজ হাসপাতাল/বিশেষায়িত হাসপাতাল --১:")).toBe(
+      "৩. পরিচালক, মেডিকেল কলেজ হাসপাতাল/বিশেষায়িত হাসপাতাল",
+    );
+    expect(stripLeaders("১৪. জেলা/উপজেলা একাউন্টস এন্ড ফিন্যান্স অফিসার, ০২০১১১০০২১০০০০০০০০০১০০০০০০]")).toBe(
+      "১৪. জেলা/উপজেলা একাউন্টস এন্ড ফিন্যান্স অফিসার,",
+    );
+    expect(stripLeaders("১৯. অধ্যক্ষ, নার্সিং কলেজ / নার্সিং ইনস্টিটিউট, eeeeeeeeeeeeeee eens")).toBe(
+      "১৯. অধ্যক্ষ, নার্সিং কলেজ / নার্সিং ইনস্টিটিউট",
+    );
+    expect(stripLeaders("২৩. কো-অর্ডিনেটর, eee een cence cece eee erect শত ১")).toBe("২৩. কো-অর্ডিনেটর,");
+  });
 });
