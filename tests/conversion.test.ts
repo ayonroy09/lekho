@@ -167,4 +167,33 @@ describe("a second reading of the same printed line", () => {
     const paragraphs = blocks.filter((block) => block.kind === "paragraph").map((block) => block.text);
     expect(paragraphs.filter((text) => text.includes("মহাখালী, ঢাকা-১২১২"))).toEqual(["মহাখালী, ঢাকা-১২১২"]);
   });
+
+  it("merges wrapped OCR justify lines into one paragraph and blocks false headings on memo/bullet lines", () => {
+    const page = {
+      number: 1,
+      width: 595,
+      height: 842,
+      lines: [
+        { ...line("নং- ৪৫.০৩.০০০০.০০৬.৯৯.০০২.২৬- ০৭ তারিখঃ ১৫/১১/২০২৬ খ্রিস্টাব্দ", 720), size: 15 },
+        { ...line("উপযুক্ত বিষয়ের পরিপ্রেক্ষিতে জানানো যাচ্ছে যে, দাপ্তরিক কার্যক্রম", 660), size: 10 },
+        { ...line("সুষ্ঠুভাবে পরিচালনা, মানবসম্পদ ব্যবস্থাপনা এবং কর্মকর্তা/কর্মচারীদের", 646), size: 10 },
+        { ...line("• শিক্ষাগত যোগ্যতা হালনাগাদের জন্য: সার্টিফিকেটের কপি এবং", 580), size: 10, x0: 66 },
+        { ...line("ডিজিএনএম (DGNM) কর্তৃক যথাযথভাবে অনুমোদনের প্রজ্ঞাপনের কপি।", 566), size: 14, x0: 78 },
+      ],
+      text: "",
+      source: "ocr" as const,
+      quality: "clean" as const,
+      chars: 0,
+      words: 0,
+      left: 56,
+      right: 539,
+      confidence: 86,
+      tables: [],
+    };
+    const { blocks } = buildBlocks(page as never);
+    expect(blocks.some((b) => b.kind === "heading")).toBe(false);
+    const paragraphs = blocks.filter((b) => b.kind === "paragraph").map((b) => b.text);
+    expect(paragraphs.some((p) => p.includes("দাপ্তরিক কার্যক্রম") && p.includes("মানবসম্পদ ব্যবস্থাপনা"))).toBe(true);
+    expect(paragraphs.some((p) => p.includes("শিক্ষাগত যোগ্যতা") && p.includes("ডিজিএনএম (DGNM)"))).toBe(true);
+  });
 });

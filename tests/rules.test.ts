@@ -134,10 +134,17 @@ describe("email cells", () => {
     ["ময়মনসিংহ", "Mymensinghdiv@dgnm.gov.bd"],
   ];
 
-  it("rebuilds the dot a crop read as a space and a domain OCR slipped", () => {
+  it("rebuilds the dot a crop read as a space, missing @, or trailing border noise", () => {
     const fixed = repairTableEmails(rows);
     expect(fixed[1][1]).toBe("dhakadiv@dgnm.gov.bd");
     expect(fixed[4][1]).toBe("khulnadiv@dgnm.gov.bd");
+    const extra = repairTableEmails([
+      ["ঢাকা", "dhakadiv@dgnm.gov.bd"],
+      ["চট্টগ্রাম", "chattogramdiv@dgnm.gov.bd —_—‘"],
+      ["বরিশাল", "barishaldiv dgnm.gov.bd"],
+    ]);
+    expect(extra[1][1]).toBe("chattogramdiv@dgnm.gov.bd");
+    expect(extra[2][1]).toBe("barishaldiv@dgnm.gov.bd");
   });
 
   it("lowercases an address and leaves Bengali cells alone", () => {
