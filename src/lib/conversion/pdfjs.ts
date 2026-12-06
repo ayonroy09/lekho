@@ -16,7 +16,7 @@ export function loadPdfjs() {
 export async function openPdf(bytes: Uint8Array) {
   const pdfjs = await loadPdfjs();
   return pdfjs.getDocument({
-    data: new Uint8Array(bytes),
+    data: Uint8Array.from(bytes),
     useSystemFonts: true,
     disableFontFace: true,
   }).promise;

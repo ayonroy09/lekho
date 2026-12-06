@@ -106,12 +106,18 @@ export async function convertPdf(
   if (scanned.length > 0 && options.ocr) {
     try {
       const { ocrPages } = await import("./ocr");
+      const copyableByPage = new Map(
+        scanned
+          .filter((page) => page.copyable && page.copyable.length > 0)
+          .map((page) => [page.number, page.copyable!]),
+      );
       const results = await ocrPages(
         bytes,
         scanned.map((page) => page.number),
         {
           onProgress: (message, ratio) => progress(message, ratio === undefined ? undefined : 0.1 + ratio * 0.6),
           attempts: options.ocrAttempts,
+          ...(copyableByPage.size > 0 ? { copyableByPage } : {}),
         },
       );
       const byNumber = new Map(results.map((result) => [result.pageNumber, result]));

@@ -22,8 +22,9 @@ const wordFixes: Array<[RegExp, string]> = [
   [/(?<!\p{L})তথোর(?!\p{L})/gu, "তথ্যের"],
   [/তথা হালনাগাদ/g, "তথ্য হালনাগাদ"],
   [/তারিখ\?/g, "তারিখ:"],
+  [/([০-৯0-9]{1,2}\/[০-৯0-9]{1,2}\/[০-৯0-9]{4})\s+sre(?!\p{L})/giu, "$1 খ্রিষ্টাব্দ"],
   [/\b(PDS|PMIS|NID)\s*[-–—]\s*(?:9F|aa)\b/gi, "$1-এর"],
-  [/\bPDS\s*[-–—]\s*9(?=\s+(?:হালনাগাদ|তথ্য|সংযুক্ত|এ\b))/gi, "PDS-এ"],
+  [/\bPDS\s*[-–—]\s*(?:9|93|aa|9F)(?=\s+(?:হালনাগাদ|তথ্য|সংযুক্ত|এ(?!\p{L})))/giu, "PDS-এ"],
   [/\)\s*-\s*aa\b/gi, ")-এর"],
   // Same page, same table: the P of PDS comes back as a Bengali চ/চুগ with a broken bracket.
   [/(?<!\p{L})[চপ]ু?গ?\s*\)\s*[39S](?!\p{N})/gu, "PDS"],
@@ -34,12 +35,18 @@ const wordFixes: Array<[RegExp, string]> = [
   [/(?<!\p{L})জাতার্থে/gu, "জ্ঞাতার্থে"],
   [/(?<!\p{L})তত্ত্রাবধায়ক/gu, "তত্ত্বাবধায়ক"],
   [/(?<!\p{L})তদ্ত্াবধায়ক/gu, "তত্ত্বাবধায়ক"],
+  [/(?<!\p{L})তদত্ত্বাবধায়ক/gu, "তত্ত্বাবধায়ক"],
+  [/(?<!\p{L})তত্তাবধায়ক/gu, "তত্ত্বাবধায়ক"],
   [/(?<!\p{L})তন্ত্রাবধায়ক/gu, "তত্ত্বাবধায়ক"],
   [/(?<!\p{L})একাপ্ত(?!\p{L})/gu, "একান্ত"],
   [/(?<!\p{L})বিডাগ(?!\p{L})/gu, "বিভাগ"],
   [/(?<!\p{L})সাটিফিকেট(?!\p{L})/gu, "সার্টিফিকেট"],
   [/(?<!\p{L})ইন(?:স্ম|ন্ম)াক্টর(?!\p{L})/gu, "ইনস্ট্রাক্টর"],
   [/(?<!\p{L})ইনন্টিটিউট(?!\p{L})/gu, "ইনস্টিটিউট"],
+  [/(?<!\p{L})হালমাগাদ(?!\p{L})/gu, "হালনাগাদ"],
+  [/(?<!\p{L})অধাক্ষ(?!\p{L})/gu, "অধ্যক্ষ"],
+  [/(?<!\p{L})অফিসারী(?=[,;।\s]|$)/gu, "অফিসার"],
+  [/(?<!\p{L})কো-অর্ডিনেটরী(?=[,;।\s]|$)/gu, "কো-অর্ডিনেটর"],
   [/(?<!\p{L})সম্বিবেশ(?!\p{L})/gu, "সন্নিবেশ"],
   [/(?<!\p{L})সুদ্ভুভাবে(?!\p{L})/gu, "সুষ্ঠুভাবে"],
   [/(?<!\p{L})পাঠযোগায(?!\p{L})/gu, "পাঠযোগ্য"],
@@ -54,16 +61,21 @@ const wordFixes: Array<[RegExp, string]> = [
   [/(?<!\p{L})কর্মকা(?=[,;।\s]|$)/gu, "কর্মকর্তা"],
   [/(?<!\p{L})উপছ্ঞেলা(?!\p{L})/gu, "উপজেলা"],
   [/(?<!\p{L})হিসার(?!\p{L})/gu, "হিসাব"],
-  // 144 dpi table crops clip narrow vowel signs/subscript dots inside division names.
+  // 144 dpi table crops and 216 dpi full-page passes clip narrow vowel signs/subscript dots inside division names.
   [/(?<![\p{L}])চটগাম(?![\p{L}])/gu, "চট্টগ্রাম"],
+  [/(?<![\p{L}])চট্টগাম(?![\p{L}])/gu, "চট্টগ্রাম"],
   [/(?<![\p{L}])ববিশাল(?![\p{L}])/gu, "বরিশাল"],
   [/(?<![\p{L}])খলনা(?![\p{L}])/gu, "খুলনা"],
   [/(?<![\p{L}])মযমনসিং[তহ](?![\p{L}])/gu, "ময়মনসিংহ"],
+  [/(?<![\p{L}])রংপর(?![\p{L}])/gu, "রংপুর"],
   [/(?<![\p{L}])সিল্ট(?![\p{L}])/gu, "সিলেট"],
   // Normalize U+09F7 (৷) at Bengali sentence end back to U+0964 (।).
   [/(?<=[\u0980-\u09FF])৷(?=\s|$)/gu, "।"],
   [/(?<!\p{L})গ্রহনযোগ্য(?!\p{L})/gu, "গ্রহণযোগ্য"],
+  [/(?<!\p{L})প্রহনযোগ্য(?!\p{L})/gu, "গ্রহণযোগ্য"],
   [/(?<!\p{L})গ্রহনের(?!\p{L})/gu, "গ্রহণের"],
+  [/(?<!\p{L})(?:জ্াতার্থে|ডঞাতার্থে|ড্বাতার্থে)(?!\p{L})/gu, "জ্ঞাতার্থে"],
+  [/(?<!\p{L})চ139(?=-এ(?!\p{L})|-এর(?!\p{L}))/gu, "PDS"],
 ];
 
 const BANGLA_DIGITS = "০১২৩৪৫৬৭৮৯";
@@ -78,7 +90,7 @@ function renumberLists(text: string): string {
   const toAscii = (digits: string) =>
     digits.replace(/[০-৯]/g, (digit) => String(BANGLA_DIGITS.indexOf(digit)));
   const isItem = (line: string) => {
-    const match = /^([০-৯0-9]+)\s*(?:[।)]|\.)?\s+/.exec(line);
+    const match = /^([০-৯0-9]+)\s*(?:[।.),])?\s+/.exec(line);
     if (!match) return null;
     const value = Number(toAscii(match[1]));
     return value >= 1 && value <= 99 ? match : null;
@@ -111,7 +123,7 @@ function renumberLists(text: string): string {
         const first = numbers[0] >= 1 && numbers[0] <= 9 ? numbers[0] : 1;
         items.forEach((line, position) => {
           const digits = String(first + position).replace(/[0-9]/g, (digit) => BANGLA_DIGITS[Number(digit)]);
-          const original = lines[line];
+          const original = lines[line].replace(/^([০-৯0-9]+)\s*,/, "$1.");
           const replaced = original.replace(/^[০-৯0-9]+/, digits);
           lines[line] = /^[০-৯0-9]+\s*(?:[।)]|\.)/.test(original)
             ? replaced
@@ -157,7 +169,12 @@ function fixGovEmails(text: string): string {
     .replace(/\b(g[o0]v)[.,;\s]*(bd)\b/gi, "gov.bd")
     .replace(/(@[A-Za-z0-9.-]*[A-Za-z0-9])\s*[,;]?\s*(gov\.bd)/gi, "$1.$2")
     .replace(/([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]*)\.\s+(bd|com|org|net|gov)\b/gi, "$1.$2")
-    .replace(/([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]*?)\s*,\s*(gov|com|org|net)\./gi, "$1.$2.");
+    .replace(/([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]*?)\s*,\s*(gov|com|org|net)\./gi, "$1.$2.")
+    .replace(/(?:^|\n)([0-9.%*#?()©®a-zA-Z\s]{1,12})-(?=[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?:\n|$))/g, (m, prefix: string) => {
+      if (!/[0-9.%*#?()©®]/.test(prefix)) return m;
+      const lead = m.startsWith("\n") ? "\n" : "";
+      return `${lead}ই-মেইল: `;
+    });
 }
 
 /** Table rules print as barred boxes; OCR turns the bars into stray marks and brackets. */

@@ -32,6 +32,15 @@ export type TextLine = {
   align: Align;
 };
 
+export type CopyableHint = {
+  text: string;
+  x0: number;
+  x1: number;
+  y: number;
+  size: number;
+  kind: "url" | "email" | "acronym" | "unicode" | "band";
+};
+
 export type ExtractedPage = {
   number: number;
   width: number;
@@ -48,8 +57,77 @@ export type ExtractedPage = {
   confidence?: number;
   attempts?: number;
   /** Tables the paper drew, used instead of guessing columns from word spacing. */
+  copyable?: CopyableHint[];
   tables?: DetectedTable[];
 };
+
+const VALID_HINT_EMAIL = /^[a-z0-9](?:[a-z0-9._%+-]*[a-z0-9])?@[a-z0-9]{2,}(?:-[a-z0-9]+)*(?:\.[a-z0-9]{2,})*\.(?:gov\.bd|com\.bd|org\.bd|edu\.bd|net\.bd|gov|com|org|edu|net|bd|io)$/i;
+const VALID_HINT_URL = /^(?:https?:\/\/)?www\.[a-z0-9]{2,}(?:-[a-z0-9]+)*(?:\.[a-z0-9]{2,})*\.(?:gov\.bd|com\.bd|org\.bd|edu\.bd|net\.bd|gov|com|org|edu|net|bd|io)$/i;
+
+/**
+ * Extracts trustworthy copyable fragments and row-band coordinates from an embedded PDF text
+ * layer that failed whole-page validation, so OCR can fuse valid tokens and zoom into missed rows.
+ */
+export function extractCopyableHints(lines: TextLine[]): CopyableHint[] {
+  const hints: CopyableHint[] = [];
+  const seen = new Set<string>();
+  const push = (hint: CopyableHint) => {
+    const key = `${hint.kind}:${hint.text}:${Math.round(hint.y)}:${Math.round(hint.x0)}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    hints.push(hint);
+  };
+
+  for (const line of lines) {
+    const trimmed = line.text.trim();
+    if (!trimmed || trimmed.length < 3) continue;
+
+    const bnCount = (trimmed.match(/[\u0980-\u09FF]/g) ?? []).length;
+    if (bnCount >= 3 && !scoreBengali(trimmed).garbled) {
+      push({ text: trimmed, x0: line.x0, x1: line.x1, y: line.y, size: line.size, kind: "unicode" });
+    }
+
+    for (const span of line.spans) {
+      for (const rawToken of span.text.split(/\s+/)) {
+        const token = rawToken.replace(/^[([{'"‘“]+|[)\]}'",;:.!?’”]+$/g, "");
+        if (!token) continue;
+        if (VALID_HINT_EMAIL.test(token)) {
+          push({
+            text: token.toLowerCase(),
+            x0: span.x,
+            x1: span.x + Math.max(span.width, token.length * span.size * 0.5),
+            y: span.y,
+            size: span.size,
+            kind: "email",
+          });
+        } else if (VALID_HINT_URL.test(token)) {
+          push({
+            text: token.toLowerCase(),
+            x0: span.x,
+            x1: span.x + Math.max(span.width, token.length * span.size * 0.5),
+            y: span.y,
+            size: span.size,
+            kind: "url",
+          });
+        } else if (/^[A-Z]{2,8}$/.test(token) && !/^[ILVXC]+$/.test(token) && rawToken.replace(/[()[\]]/g, "") === token) {
+          push({
+            text: token,
+            x0: span.x,
+            x1: span.x + Math.max(span.width, token.length * span.size * 0.55),
+            y: span.y,
+            size: span.size,
+            kind: "acronym",
+          });
+        }
+      }
+    }
+
+    if (trimmed.length >= 4 && /[\p{L}\p{N}]/u.test(trimmed)) {
+      push({ text: trimmed, x0: line.x0, x1: line.x1, y: line.y, size: line.size, kind: "band" });
+    }
+  }
+  return hints;
+}
 
 export type ExtractedDocument = {
   pageCount: number;
@@ -273,7 +351,7 @@ export async function extractPdf(
 ): Promise<ExtractedDocument> {
   const pdfjs = await loadPdfjs();
   const task = pdfjs.getDocument({
-    data: new Uint8Array(bytes),
+    data: Uint8Array.from(bytes),
     useSystemFonts: true,
     disableFontFace: true,
   });
@@ -344,6 +422,7 @@ export async function extractPdf(
     const text = normalizeUnicodeText(finalLines.map((line) => line.text).join("\n"));
     const garbled = analyzed.quality === "garbled" || scoreBengali(text).garbled;
     const words = countWords(text);
+    const copyable = garbled && finalLines.length > 0 ? extractCopyableHints(finalLines) : undefined;
     if (analyzed.source === "empty") {
       warnings.push(`Page ${pageNumber} has no text layer; OCR is needed.`);
     }
@@ -361,6 +440,7 @@ export async function extractPdf(
       words: garbled ? 0 : words,
       left,
       right,
+      ...(copyable && copyable.length > 0 ? { copyable } : {}),
     });
     page.cleanup();
   }
