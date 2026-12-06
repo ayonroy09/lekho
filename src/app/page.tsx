@@ -1,124 +1,230 @@
 import Link from "next/link";
-import { ArrowRight, ArrowUpRight } from "lucide-react";
-import { UploadForm } from "@/components/upload-form";
+import {
+  ArrowRight,
+  ArrowUpRight,
+  BookOpen,
+  FileSearch,
+  FileSpreadsheet,
+  Keyboard,
+  Languages,
+  ListFilter,
+  Mic,
+  ScanText,
+  Sigma,
+  Sparkles,
+  Type,
+  Volume2,
+  Wrench,
+} from "lucide-react";
 import { BatchUpload } from "@/components/batch-upload";
+import { HomeWorkbench } from "@/components/home-workbench";
 import { RecentDocuments } from "@/components/recent-documents";
+import { UploadForm } from "@/components/upload-form";
 
-type Tool = { name: string; detail: string; href: string };
-type Group = { title: string; tools: Tool[] };
-
-const GROUPS: Group[] = [
+const GROUPS = [
   {
-    title: "ডকুমেন্ট ও OCR",
-    tools: [
-      { name: "PDF → Word স্টুডিও", detail: "লেখা, মার্জড টেবিল ও অনুচ্ছেদসহ এডিটেবল .docx", href: "/studio/" },
-      { name: "পুরনো Bijoy .docx মেরামত", detail: "SutonnyMJ / ANSI ফাইল অক্ষত ফরম্যাটে ইউনিকোডে", href: "/tools/docx/" },
-      { name: "একসাথে একাধিক PDF (ব্যাচ)", detail: "সর্বোচ্চ ৮টি PDF কিউ করে একটার পর একটা রূপান্তর", href: "#bulk" },
+    name: "নথি ও লিপি রূপান্তর",
+    badge: "PDF · Word · Bijoy",
+    items: [
+      {
+        href: "/tools/docx/",
+        title: "পুরনো .docx → ইউনিকোড",
+        detail: "SutonnyMJ / Bijoy ফন্টে লেখা Word ফাইল বিন্যাস না ভেঙে ইউনিকোড বাংলা করে",
+        icon: FileSpreadsheet,
+      },
+      {
+        href: "/tools/script/",
+        title: "কোন লেখা কেমন যাচাই",
+        detail: "মিশ্র Bijoy, ইউনিকোড ও ইংরেজি লাইন আলাদা করে চিনে মেরামত করে",
+        icon: FileSearch,
+      },
+      {
+        href: "/tools/numerals/",
+        title: "বাংলা ↔ ইংরেজি সংখ্যা",
+        detail: "১২৩৪ ও 1234 এক ক্লিকে উল্টে নিন",
+        icon: Type,
+      },
     ],
   },
   {
-    title: "শুদ্ধি ও লিপি যাচাই",
-    tools: [
-      { name: "বানান ও যুক্তাক্ষর যাচাই", detail: "বাংলা একাডেমি বানান, ভেঙে যাওয়া কার ও যতিচিহ্ন", href: "/tools/spellcheck/" },
-      { name: "সংখ্যা ও তারিখ রূপান্তর", detail: "২০২৬ ↔ 2026 দুই দিকেই বাংলা-ইংরেজি অঙ্ক বদলানো", href: "/tools/numerals/" },
-      { name: "মিশ্র লিপি নির্ণয় ও মেরামত", detail: "একই লেখায় Bijoy, ইউনিকোড ও ইংরেজি আলাদা করা", href: "/tools/script/" },
+    name: "লেখা ও বানান",
+    badge: "Avro · Bangla Academy",
+    items: [
+      {
+        href: "/tools/typing/",
+        title: "ফোনেটিক টাইপিং ও ফন্ট",
+        detail: "Avro বা ITRANS ছাঁচে রোমানে টাইপ করুন এবং ৮টি ওপেন-সোর্স ফন্টে দেখুন",
+        icon: Keyboard,
+      },
+      {
+        href: "/tools/spellcheck/",
+        title: "বাংলা বানান ও শৈলী যাচাই",
+        detail: "যুক্তাক্ষর-ত্রুটি, দাঁড়ি-ফাঁকা ও বাংলা একাডেমির রীতি ধরে সংশোধন",
+        icon: Wrench,
+      },
+      {
+        href: "/tools/roman/",
+        title: "বাংলা → রোমান / বাংলিশ",
+        detail: "বাংলা লেখা সহজ ইংরেজি বর্ণে লিপ্যন্তর",
+        icon: Sparkles,
+      },
     ],
   },
   {
-    title: "টাইপিং ও শব্দ বিশ্লেষণ",
-    tools: [
-      { name: "ফোনেটিক টাইপিং (Avro · ITRANS)", detail: "ami kemon acho → আমি কেমন আছো (যুক্তাক্ষরসহ)", href: "/tools/typing/" },
-      { name: "বাংলা → রোমান লিপ্যন্তর", detail: "বাংলা অনুচ্ছেদ সহজ ইংরেজি উচ্চারণে রূপান্তর", href: "/tools/roman/" },
-      { name: "শব্দমূল ও স্টপওয়ার্ড গণনা", detail: "মানুষেরা → মানুষ ও অনুচ্ছেদের মূল শব্দ নির্ণয়", href: "/tools/stemmer/" },
+    name: "কণ্ঠ ও অনুবাদ",
+    badge: "Voice · Translate",
+    items: [
+      {
+        href: "/tools/read/",
+        title: "বাংলা লেখা পড়ে শোনানো",
+        detail: "আপনার ব্রাউজারের নিজস্ব কণ্ঠ ব্যবহার করে পাতা বা অনুচ্ছেদ পড়ে শোনায়",
+        icon: Volume2,
+      },
+      {
+        href: "/tools/dictation/",
+        title: "বলে বাংলা লেখা (Dictation)",
+        detail: "মাইক্রোফোনে বাংলা বলে সরাসরি এডিটেবল টেক্সট বা নোট তৈরি",
+        icon: Mic,
+      },
+      {
+        href: "/tools/translate/",
+        title: "বাংলা ↔ ইংরেজি অনুবাদ",
+        detail: "প্রয়োজন হলে শুধু অনুচ্ছেদটুকু পাঠিয়ে দ্রুত বাংলা বা ইংরেজি অনুবাদ",
+        icon: Languages,
+      },
     ],
   },
   {
-    title: "ভয়েস ও অনুবাদ",
-    tools: [
-      { name: "বাংলা পড়ে শোনান", detail: "ডিভাইসের বাংলা ভয়েসে সরাসরি পাঠ (Web Speech)", href: "/tools/read/" },
-      { name: "মুখে বলে লিখুন", detail: "মাইক্রোফোনে বাংলা বলে সরাসরি লেখায় রূপান্তর", href: "/tools/dictation/" },
-      { name: "বাংলা ↔ ইংরেজি অনুবাদ", detail: "শুধু অনুবাদ বোতামে চাপলে MyMemory-তে পাঠায়", href: "/tools/translate/" },
+    name: "ভাষা বিশ্লেষণ ও গবেষণা",
+    badge: "NLP · Tokens",
+    items: [
+      {
+        href: "/tools/stemmer/",
+        title: "বাংলা শব্দমূল (Stemmer)",
+        detail: "বিভক্তি, প্রত্যয় ও ক্রিয়া-রূপ বাদ দিয়ে শব্দের মূল রূপ আলাদা করে",
+        icon: ListFilter,
+      },
+      {
+        href: "/tools/stopwords/",
+        title: "স্টপওয়ার্ড গণনা",
+        detail: "অনুচ্ছেদে পুনরাবৃত্ত অব্যয়, সর্বনাম ও সহায়ক শব্দ খুঁজে বের করে",
+        icon: Sigma,
+      },
+      {
+        href: "/library/",
+        title: "নথি লাইব্রেরি ও রপ্তানি",
+        detail: "ব্রাউজারে সংরক্ষিত নথি, Markdown ও EPUB রিডার এক্সপোর্ট",
+        icon: BookOpen,
+      },
     ],
   },
 ];
 
 export default function HomePage() {
   return (
-    <div className="workbench">
-      <section className="hero-stage" aria-labelledby="ws-title">
+    <>
+      <section className="hero-stage" aria-labelledby="hero-title">
         <div className="shell hero-stage__grid">
-          <div className="hero-stage__copy">
-            <h1 id="ws-title">বাংলা PDF থেকে নির্ভুল Word (.docx)</h1>
+          <div>
+            <span className="eyebrow" style={{ color: "#34d399" }}>
+              এক জায়গায় বাংলা PDF, OCR, ফন্ট ও ভাষা স্টুডিও
+            </span>
+            <h1 id="hero-title">বাংলা PDF, ফন্ট, টাইপিং ও লেখার পূর্ণাঙ্গ স্টুডিও</h1>
             <p className="hero-stage__lead">
-              স্ক্যান করা সরকারি সার্কুলার (বাংলা + ইংরেজি OCR), মার্জড সেলসহ টেবিল এবং পুরনো Bijoy/SutonnyMJ
-              নথি এডিটেবল Word-এ রূপান্তর করুন — সরাসরি আপনার ব্রাউজারে, কোনো সার্ভারে আপলোড ছাড়াই।
+              স্ক্যান করা বা Bijoy ফন্টে লেখা{" "}
+              <strong style={{ color: "#ffffff" }}>বাংলা PDF</strong> থেকে টেবিল-ছবিসহ{" "}
+              <strong style={{ color: "#ffffff" }}>Word (.docx)</strong> বানান; পাশাপাশি সরাসরি ফোনেটিক টাইপিং,{" "}
+              <strong style={{ color: "#ffffff" }}>৮টি ওপেন-সোর্স বাংলা ফন্ট</strong> প্রিভিউ ও এম্বেডিং, বানান যাচাই,
+              বিজয় রূপান্তর ও কণ্ঠ টুল — সবকিছু আপনার ব্রাউজারেই।
             </p>
             <div className="hero-stage__actions">
-              <a className="btn btn--emerald" href="#tools">
-                সব ভাষা টুল দেখুন
-                <ArrowRight size={17} aria-hidden="true" />
+              <a href="#workbench" className="btn btn--emerald">
+                বাংলা ওয়ার্কবেঞ্চ চালু করুন <ArrowRight size={17} aria-hidden="true" />
               </a>
-              <Link className="btn btn--ghost-light" href="/library/">
-                আমার ডেস্ক
+              <Link href="/tools/" className="btn btn--ghost-light">
+                সব ১১টি টুল <ArrowUpRight size={17} aria-hidden="true" />
               </Link>
+              <a href="#desk" className="btn btn--ghost-light">
+                ব্যাচ ও সংরক্ষিত ডেস্ক
+              </a>
             </div>
-            <p className="hero-stage__facts">
-              সর্বোচ্চ ২০ MB PDF · টেবিল ও মার্জড ঘর রক্ষা · IndexedDB-তে শুধু এই ডিভাইসে সংরক্ষণ
+            <p className="hero-stage__facts mono">
+              <ScanText size={14} style={{ display: "inline", verticalAlign: "-2px", marginRight: 6 }} aria-hidden="true" />
+              PDF → DOCX · ইন-ব্রাউজার বাংলা+ইংরেজি OCR · ৮টি SIL OFL ফন্ট · কোন ফাইল সার্ভারে যায় না
             </p>
           </div>
 
-          <div className="hero-stage__dock" id="quick-start">
+          <div className="hero-stage__dock">
             <div className="hero-dock__head">
-              <h2>PDF → Word রূপান্তর</h2>
+              <h2>PDF → Word (.docx) ও OCR স্টুডিও</h2>
+              <p className="tools__hint" style={{ margin: "4px 0 0" }}>
+                ইউনিকোড, Bijoy/SutonnyMJ কিংবা স্ক্যান করা PDF বেছে নিন — টেবিল ও প্রুফ শিটসহ Word পাবেন।
+              </p>
             </div>
             <UploadForm />
           </div>
         </div>
       </section>
 
-      <section className="shell desk-dock" aria-label="সাম্প্রতিক কাজ ও ব্যাচ রূপান্তর">
+      <HomeWorkbench />
+
+      <section className="ledger-section" aria-labelledby="suite-title">
+        <div className="shell">
+          <div className="ws-section-head">
+            <div>
+              <span className="eyebrow">সম্পূর্ণ টুল ডিরেক্টরি</span>
+              <h2 id="suite-title">প্রতিটি কাজের আলাদা ও মনোযোগী পাতা</h2>
+            </div>
+            <Link href="/credits/" className="ws-more">
+              লাইসেন্স ও ওপেন-সোর্স ঋণ <ArrowUpRight size={15} aria-hidden="true" />
+            </Link>
+          </div>
+
+          <div className="ledger-grid">
+            {GROUPS.map((group) => (
+              <div key={group.name} className="ledger-group">
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
+                  <h3>{group.name}</h3>
+                  <span className="mono" style={{ fontSize: 11, color: "var(--muted)" }}>
+                    {group.badge}
+                  </span>
+                </div>
+                <ul className="ws-tool-list">
+                  {group.items.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <li key={item.href}>
+                        <Link href={item.href} className="ws-tool">
+                          <Icon size={18} style={{ color: "var(--accent)", flex: "none" }} aria-hidden="true" />
+                          <span className="ws-tool__text">
+                            <span className="ws-tool__title">{item.title}</span>
+                            <span className="ws-tool__detail">{item.detail}</span>
+                          </span>
+                          <ArrowUpRight size={16} className="ws-tool__arrow" aria-hidden="true" />
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section id="desk" className="shell desk-dock" aria-label="ব্যাচ রূপান্তর এবং সাম্প্রতিক নথি">
+        <BatchUpload />
         <div className="ws-panel">
           <div className="ws-panel__head">
-            <h2>আমার ডেস্ক</h2>
-            <Link href="/library/">সব ফাইল দেখুন</Link>
+            <div>
+              <span className="eyebrow">আপনার ব্রাউজারে জমা</span>
+              <h2>সাম্প্রতিক নথি</h2>
+            </div>
+            <Link href="/library/">সব নথি দেখুন →</Link>
           </div>
           <RecentDocuments limit={5} />
         </div>
-
-        <div className="desk-dock__bulk" id="bulk">
-          <BatchUpload />
-        </div>
       </section>
-
-      <section className="shell ledger-section" id="tools" aria-labelledby="tools-title">
-        <div className="ws-section-head">
-          <h2 id="tools-title">কোন কাজটি করবেন, বেছে নিন</h2>
-          <Link href="/tools/" className="ws-more">
-            ১১টি টুলের পূর্ণ তালিকা <ArrowUpRight size={16} aria-hidden="true" />
-          </Link>
-        </div>
-
-        <div className="ledger-grid">
-          {GROUPS.map((group) => (
-            <section className="ledger-group" key={group.title}>
-              <h3>{group.title}</h3>
-              <ul className="ws-tool-list">
-                {group.tools.map((tool) => (
-                  <li key={tool.name}>
-                    <Link className="ws-tool" href={tool.href}>
-                      <span className="ws-tool__text">
-                        <span className="ws-tool__title">{tool.name}</span>
-                        <span className="ws-tool__detail">{tool.detail}</span>
-                      </span>
-                      <ArrowUpRight className="ws-tool__arrow" size={16} aria-hidden="true" />
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ))}
-        </div>
-      </section>
-    </div>
+    </>
   );
 }

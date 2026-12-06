@@ -109,6 +109,15 @@ export function extractCopyableHints(lines: TextLine[]): CopyableHint[] {
             size: span.size,
             kind: "url",
           });
+        } else if (/^www\.[a-z0-9.-]{4,}$/i.test(token)) {
+          push({
+            text: token.toLowerCase(),
+            x0: span.x,
+            x1: span.x + Math.max(span.width, token.length * span.size * 0.5),
+            y: span.y,
+            size: span.size,
+            kind: "band",
+          });
         } else if (/^[A-Z]{2,8}$/.test(token) && !/^[ILVXC]+$/.test(token) && rawToken.replace(/[()[\]]/g, "") === token) {
           push({
             text: token,

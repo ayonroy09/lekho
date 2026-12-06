@@ -1,4 +1,5 @@
 import { convertPdf, ConversionError, type ConvertOptions } from "./conversion";
+import type { BengaliFontId } from "./conversion/fonts";
 import { appendDictation } from "./dictation";
 import { appendParagraphXml, applyDocxFixes, type TextFix } from "./docx-edit";
 import { applyIssue, proofread, type Issue } from "./proofing";
@@ -11,9 +12,17 @@ export type ConvertSettings = {
   pageImages: boolean;
   /** OCR passes per page; the retry action raises this. */
   ocrAttempts?: number;
+  /** Embedded & styled Bengali font for live preview and `.docx` export. */
+  font?: BengaliFontId;
 };
 
-export const DEFAULT_SETTINGS: ConvertSettings = { source: "auto", ocr: true, pageImages: false, ocrAttempts: 2 };
+export const DEFAULT_SETTINGS: ConvertSettings = {
+  source: "auto",
+  ocr: true,
+  pageImages: false,
+  ocrAttempts: 2,
+  font: "hind-siliguri",
+};
 
 const emptyStats: DocumentStats = { pages: 0, words: 0, characters: 0, lines: 0, tables: 0 };
 export const emptyReport: DocumentReport = {
@@ -61,6 +70,7 @@ export async function convertJob(
     ocr: settings.ocr,
     pageImages: settings.pageImages,
     ocrAttempts: settings.ocrAttempts,
+    font: settings.font,
     onProgress,
   };
 

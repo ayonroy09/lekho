@@ -2,16 +2,34 @@
 
 import { useState } from "react";
 import { FileDown, Loader2, RefreshCcw, ScanText, Images } from "lucide-react";
+import type { BengaliFontId } from "@/lib/conversion/fonts";
 import type { SourceMode } from "@/lib/types";
 import type { JobRecord } from "@/lib/store";
 import { convertJob, DEFAULT_SETTINGS, downloadDocx } from "@/lib/jobs";
 import { isBengaliSafeSource } from "@/lib/client-utils";
+import { FontPicker } from "./font-picker";
 
-export function ConvertPanel({ job, onDone }: { job: JobRecord; onDone: (next: JobRecord) => void }) {
+export function ConvertPanel({
+  job,
+  onDone,
+  font: controlledFont,
+  onFontChange,
+}: {
+  job: JobRecord;
+  onDone: (next: JobRecord) => void;
+  font?: BengaliFontId;
+  onFontChange?: (next: BengaliFontId) => void;
+}) {
   const [source, setSource] = useState<SourceMode>(DEFAULT_SETTINGS.source);
   const [ocr, setOcr] = useState(DEFAULT_SETTINGS.ocr);
   const [pageImages, setPageImages] = useState(DEFAULT_SETTINGS.pageImages);
   const [attempts, setAttempts] = useState(DEFAULT_SETTINGS.ocrAttempts ?? 2);
+  const [internalFont, setInternalFont] = useState<BengaliFontId>(DEFAULT_SETTINGS.font ?? "hind-siliguri");
+  const font = controlledFont ?? internalFont;
+  const setFont = (next: BengaliFontId) => {
+    setInternalFont(next);
+    onFontChange?.(next);
+  };
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<{ message: string; ratio?: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -26,7 +44,7 @@ export function ConvertPanel({ job, onDone }: { job: JobRecord; onDone: (next: J
     const tries = extraAttempts ?? attempts;
     setAttempts(tries);
     try {
-      const next = await convertJob(job.id, { source, ocr, pageImages, ocrAttempts: tries }, (message, ratio) =>
+      const next = await convertJob(job.id, { source, ocr, pageImages, ocrAttempts: tries, font }, (message, ratio) =>
         setProgress({ message, ratio }),
       );
       onDone(next);
@@ -112,6 +130,8 @@ export function ConvertPanel({ job, onDone }: { job: JobRecord; onDone: (next: J
           <option value="bijoy">SutonnyMJ / Bijoy ANSI</option>
         </select>
       </div>
+
+      <FontPicker value={font} onChange={setFont} disabled={busy} />
 
       <label className="check">
         <input type="checkbox" checked={ocr} onChange={(event) => setOcr(event.target.checked)} disabled={busy} />

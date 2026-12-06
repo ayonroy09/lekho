@@ -74,8 +74,10 @@ export default function CreditsPage() {
             <b>Web Speech API</b> — ব্রাউজারের নিজের ভয়েস (পড়ে শোনানো ও ভয়েস ইনপুট)। সার্ভারে কিছু যায় না।
           </li>
           <li>
-            <b>Tiro Bangla</b> ও <b>Hind Siliguri</b> — Google Fonts, SIL Open Font License। পরীক্ষার ফন্ট হিসেবে{" "}
-            <b>Noto Serif Bengali</b> (OFL)।
+            <b>ওপেন-সোর্স বাংলা ফন্ট (SIL OFL 1.1)</b> — <b>Hind Siliguri</b>, <b>Kalpurush</b> (OmicronLab),{" "}
+            <b>Noto Sans Bengali</b>, <b>Noto Serif Bengali</b>, <b>Tiro Bangla</b>, <b>Anek Bangla</b>, <b>Mina</b> এবং{" "}
+            <b>Baloo Da 2</b>। প্রতিটি ফন্টই অ্যাপের ভেতর সরাসরি প্রিভিউ এবং এক্সপোর্ট করা <code>.docx</code> ফাইলের
+            ভেতর এম্বেড করার জন্য যুক্ত।
           </li>
         </ul>
 

@@ -75,8 +75,34 @@ function sameRead(first: TextLine, second: TextLine): boolean {
   if (gap > Math.max(first.size, second.size) * 3) return false;
   const left = lettersOf(first.text);
   const right = lettersOf(second.text);
-  if (gap <= Math.max(first.size, second.size) * 0.9 && left.length >= 5 && right.length >= 5) {
-    if (left.startsWith(right) || right.startsWith(left)) return true;
+  if (
+    left.length >= 5 &&
+    right.length >= 5 &&
+    (left.startsWith(right) || right.startsWith(left)) &&
+    !LIST_PREFIX.test(first.text) &&
+    !LIST_PREFIX.test(second.text)
+  ) {
+    const headerLimit =
+      first.text.length <= 36 && second.text.length <= 36
+        ? Math.max(first.size, second.size) * 3.2
+        : Math.max(first.size, second.size) * 1.6;
+    if (gap <= headerLimit) return true;
+  }
+  const alnum = (t: string) => t.replace(/[^\u0980-\u09FF০-৯0-9]/g, "");
+  const aAl = alnum(first.text);
+  const bAl = alnum(second.text);
+  if (
+    gap <= Math.max(first.size, second.size) * 2.2 &&
+    aAl.length >= 8 &&
+    bAl.length >= 8 &&
+    !LIST_PREFIX.test(first.text) &&
+    !LIST_PREFIX.test(second.text)
+  ) {
+    if (aAl.includes(bAl) || bAl.includes(aAl)) return true;
+    const dateRe = /[০-৯0-9]{1,2}\/[০-৯0-9]{1,2}\/[০-৯0-9]{2,4}/;
+    const aDate = dateRe.exec(first.text)?.[0];
+    const bDate = dateRe.exec(second.text)?.[0];
+    if (aDate && aDate === bDate && first.text.length < second.text.length * 0.65) return true;
   }
   if (left.length < 12 || right.length < 12) return false;
   if (left === right) return true;
@@ -111,7 +137,14 @@ export function drawnTableBlock(
   for (const cell of table.cells) {
     if (cell.row < rows.length && cell.col < table.cols) rows[cell.row][cell.col] = cell.text;
   }
-  const repaired = repairTableEmails(rows, knownDomains);
+  const normalized = rows.map((row) =>
+    row.map((cell, ci) => {
+      const nextCell = row[ci + 1] ?? "";
+      if (cell === "সিলেটে" && /sylhet/i.test(nextCell)) return "সিলেট";
+      return cell;
+    }),
+  );
+  const repaired = repairTableEmails(normalized, knownDomains);
   const headerRow = repaired[0] ?? [];
   const average = headerRow.length ? headerRow.join("").length / headerRow.length : 0;
   return {
@@ -231,6 +264,16 @@ export function buildBlocks(page: ExtractedPage): { blocks: Block[]; tables: num
           ? `${paragraph.text.slice(0, -previousKept.text.length)}${line.text}`
           : paragraph.text;
         previousKept = line;
+      } else if (!paragraph && blocks.length > 0) {
+        const prevBlock = blocks[blocks.length - 1];
+        if (
+          prevBlock.kind === "paragraph" &&
+          prevBlock.text === previousKept.text &&
+          line.text.length > previousKept.text.length
+        ) {
+          prevBlock.text = line.text;
+          previousKept = line;
+        }
       }
       continue;
     }

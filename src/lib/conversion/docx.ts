@@ -15,16 +15,17 @@ import {
   WidthType,
 } from "docx";
 import type { Align, ExtractedPage } from "./extract";
-import { BENGALI_FAMILY, loadBengaliFonts } from "./fonts";
+import { getBengaliFont, loadBengaliFonts, type BengaliFontId } from "./fonts";
 import type { PageFigure } from "./figures";
 import type { Block } from "./layout";
 
-const FONT = { ascii: BENGALI_FAMILY, hAnsi: BENGALI_FAMILY, cs: BENGALI_FAMILY, hint: "cs" };
 const INK = "14201F";
 const MUTED = "6B7168";
 const RULE = "D8CFC0";
 const HALF_POINTS = 2;
 const TWIPS = 20;
+
+type FontRef = { ascii: string; hAnsi: string; cs: string; hint: "cs" };
 
 const alignment = (align: Align) =>
   align === "center"
@@ -39,7 +40,7 @@ function clean(text: string) {
   return text.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "");
 }
 
-function run(text: string, size: number, options: { bold?: boolean; color?: string } = {}) {
+function makeRun(font: FontRef, text: string, size: number, options: { bold?: boolean; color?: string } = {}) {
   const half = Math.max(12, Math.round(size * HALF_POINTS));
   return new TextRun({
     text: clean(text),
@@ -48,7 +49,7 @@ function run(text: string, size: number, options: { bold?: boolean; color?: stri
     bold: options.bold,
     boldComplexScript: options.bold,
     color: options.color ?? INK,
-    font: FONT,
+    font,
     language: { value: "bn-BD" },
   });
 }
@@ -65,7 +66,12 @@ export async function buildDocx(input: {
   pageImages?: Array<PageImage | undefined>;
   /** Raster figures lifted from each page, placed among the text by their vertical position. */
   figuresByPage?: Array<PageFigure[] | undefined>;
+  font?: BengaliFontId;
 }): Promise<{ buffer: Blob; paragraphs: number; tables: number; figures: number }> {
+  const fontSpec = getBengaliFont(input.font);
+  const FONT: FontRef = { ascii: fontSpec.name, hAnsi: fontSpec.name, cs: fontSpec.name, hint: "cs" };
+  const run = (text: string, size: number, options: { bold?: boolean; color?: string } = {}) =>
+    makeRun(FONT, text, size, options);
   const first = input.pages[0];
   const width = Math.round((first?.width ?? 595) * TWIPS);
   const height = Math.round((first?.height ?? 842) * TWIPS);
@@ -246,7 +252,7 @@ export async function buildDocx(input: {
     children.push(new Paragraph({ children: [run("", bodySize)] }));
   }
 
-  const fonts = await loadBengaliFonts();
+  const fonts = await loadBengaliFonts(fontSpec.id);
   const document = new Document({
     creator: "Lekho (open source)",
     title: input.title ?? input.filename,
@@ -255,7 +261,7 @@ export async function buildDocx(input: {
       ? {
           fonts: [
             {
-              name: BENGALI_FAMILY,
+              name: fontSpec.name,
               data: fonts.regular as unknown as Buffer,
               bold: fonts.bold as unknown as Buffer,
             },

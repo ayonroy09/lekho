@@ -52,7 +52,9 @@ export type DocumentReport = {
   pages: PageReport[];
 };
 
-export type DocumentOptions = { source: SourceMode };
+import type { BengaliFontId } from "./conversion/fonts";
+
+export type DocumentOptions = { source: SourceMode; font?: BengaliFontId };
 
 export type DocumentView = {
   id: string;

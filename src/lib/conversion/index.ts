@@ -201,6 +201,7 @@ export async function convertPdf(
     title: filename,
     pageImages,
     figuresByPage,
+    font: options.font,
   });
   const typesetMs = Date.now() - typesetStarted;
 

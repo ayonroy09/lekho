@@ -35,7 +35,7 @@ export const RENDER_SCALE = 2;
 /** 3× A4 (~216 dpi) with gentle contrast empirically beats 144 dpi on thin Bangla matras and @ signs. */
 export const SCAN_SCALE = 3;
 /** PSM 11: text in no particular order, which is how a table crop should be read. */
-const SPARSE_TEXT = 11 as unknown as PSM;
+const SPARSE_TEXT = "11" as PSM;
 const BENGALI = /[\u0980-\u09FF]/;
 /** Below this the page is treated as a miss and read again with other settings. */
 const MIN_CONFIDENCE = 62;
@@ -74,9 +74,21 @@ export function pageScore(text: string, confidence: number) {
   const letters = bengali + latin;
   const bengaliRatio = letters === 0 ? 0 : bengali / letters;
   const good = confidence >= MIN_CONFIDENCE && (bengali === 0 || bengaliRatio >= MIN_BENGALI_RATIO);
+  // Penalize noisy lowercase Latin garbage / mixed-script tokens on Bengali pages so clean uniform
+  // passes are not outranked by higher-noise full-page guesses.
+  const brokenTokens =
+    bengali >= 30
+      ? text
+          .split(/\s+/)
+          .filter(
+            (token) =>
+              !/@|www\.|https?:\/\//i.test(token) &&
+              (/^[a-z]{2,5}$/.test(token) || /[\u0980-\u09FF][A-Za-z0-9]|[A-Za-z0-9][\u0980-\u09FF]/.test(token)),
+          ).length
+      : 0;
   // A pass that finds a few more characters at the same confidence has read more of the page; one
   // confident line is not a better page than twenty. Confidence still leads, length breaks the tie.
-  const coverage = confidence * Math.sqrt(Math.max(1, bengali + latin));
+  const coverage = confidence * Math.sqrt(Math.max(1, bengali + latin - brokenTokens * 18));
   return { confidence, bengaliRatio, good, coverage };
 }
 
@@ -131,8 +143,8 @@ function enhanceCanvasForOcr(source: HTMLCanvasElement): HTMLCanvasElement {
   const { data } = image;
   for (let i = 0; i < data.length; i += 4) {
     const lum = Math.round(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]);
-    // Gentle stretch (28..218) keeps thin matra stems and "@" glyphs intact without blowing out paper texture.
-    const stretched = lum >= 218 ? 255 : lum <= 28 ? 0 : Math.round(((lum - 28) / 190) * 255);
+    // Very gentle stretch (16..226) preserves subtle anti-aliased glyph shoulders (r vs t, ট vs টে).
+    const stretched = lum >= 226 ? 255 : lum <= 16 ? 0 : Math.round(((lum - 16) / 210) * 255);
     data[i] = stretched;
     data[i + 1] = stretched;
     data[i + 2] = stretched;
@@ -225,6 +237,7 @@ async function recognizeTablesByCell(
         span: (typeof spans)[number],
         removeUnderline: boolean,
         emailMode: boolean,
+        psmOverride?: string,
       ): Promise<string> => {
         const insetX = Math.max(2, Math.round(pixelScale));
         const insetY = Math.max(2, Math.round(pixelScale));
@@ -246,14 +259,16 @@ async function recognizeTablesByCell(
           ctx.fillStyle = "#ffffff";
           ctx.fillRect(0, 0, crop.width, crop.height);
           ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = "high";
           ctx.filter = emailMode ? "grayscale(1) contrast(1.38)" : "grayscale(1) contrast(1.32)";
           ctx.drawImage(canvas, rawX0, rawY0, srcW, srcH, pad, pad, Math.round(srcW * scale), Math.round(srcH * scale));
           ctx.filter = "none";
           if (removeUnderline) stripCellUnderline(ctx, crop.width, crop.height);
           const singleLine = span.rowSpan === 1 && srcH <= Math.max(medianRowHeight * 1.45, 34 * pixelScale * 0.7);
           await worker.setParameters({
-            tessedit_pageseg_mode: (singleLine ? 7 : 6) as never,
+            tessedit_pageseg_mode: (psmOverride ?? (singleLine ? "7" : "6")) as never,
             preserve_interword_spaces: "1",
+            user_defined_dpi: "350",
           });
           const { data } = await worker.recognize(crop, {}, { blocks: true });
           const rawTokens = toWords(data).map((word) => word.text);
@@ -270,7 +285,16 @@ async function recognizeTablesByCell(
 
       const initial: Array<{ span: (typeof spans)[number]; text: string }> = [];
       for (const span of spans) {
-        initial.push({ span, text: await readOneCell(span, false, false) });
+        let text = await readOneCell(span, false, false);
+        if (!text || text.length <= 2) {
+          const retry6 = await readOneCell(span, false, false, "6");
+          if (retry6.length > text.length) text = retry6;
+          if (!text || text.length <= 2) {
+            const retry8 = await readOneCell(span, false, false, "8");
+            if (bengaliLetters(retry8) > bengaliLetters(text)) text = retry8;
+          }
+        }
+        initial.push({ span, text });
       }
       const emailCols = new Set<number>();
       for (const entry of initial) {
@@ -298,17 +322,21 @@ async function recognizeTablesByCell(
       };
       const cells = [];
       for (const entry of initial) {
+        const fullPage = pageCellText(entry.span);
         if (entry.span.row > 0 && emailCols.has(entry.span.col)) {
           // Always re-read email cells with underline stripping so hyperlink underlines cannot sever descenders (g, j, p, y).
-          const retry = await readOneCell(entry.span, true, true);
-          const fullPage = pageCellText(entry.span);
+          const retry = await readOneCell(entry.span, true, true, "7");
           let bestText = emailReadScore(retry) > emailReadScore(entry.text) ? retry : entry.text;
           if (/@/.test(fullPage) && emailReadScore(fullPage) >= emailReadScore(bestText)) {
             bestText = fullPage;
           }
           cells.push({ ...entry.span, text: bestText });
         } else {
-          cells.push({ ...entry.span, text: entry.text });
+          let bestText = entry.text;
+          if ((!bestText || looksBroken(bestText)) && bengaliLetters(fullPage) > bengaliLetters(bestText)) {
+            bestText = fullPage;
+          }
+          cells.push({ ...entry.span, text: bestText });
         }
       }
       results.push({
@@ -358,7 +386,10 @@ export async function ocrPages(
       try {
         for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
           const passIndex = passOrder[attempt] ?? attempt;
-          await worker.setParameters(PASSES[passIndex].options);
+          await worker.setParameters({
+            ...PASSES[passIndex].options,
+            user_defined_dpi: String(Math.round(72 * scale)),
+          });
           const { data } = await worker.recognize(enhanced, {}, { blocks: true });
           const lines = toLines(data, enhanced.height, enhanced.width, scale).map((line) => ({
             ...line,
@@ -392,7 +423,10 @@ export async function ocrPages(
             grids.length > 0 ? await recognizeTablesByCell(canvas, grids, raws[bestIndex], worker, scale) : [];
           best = { ...best, tables };
 
-          const missed = readings.filter((_, other) => other !== bestIndex).flatMap((reading) => reading.lines);
+          const missed = readings
+            .filter((_, other) => other !== bestIndex)
+            .flatMap((reading) => reading.lines)
+            .filter((line) => !isSootNoise(line.text));
           if (missed.length > 0) {
             const lines = mergeLines(best.lines, missed);
             if (lines.length !== best.lines.length) {
@@ -430,7 +464,7 @@ export async function ocrPages(
 
           const recovered: TextLine[] = [];
           for (const band of findGapBands(best.lines, pageHeight)) {
-            const read = await readGapBand(enhanced, band, worker, scale);
+            const read = await readGapBand(canvas, band, worker, scale);
             recovered.push(...holeLines(band, read));
           }
           if (recovered.length > 0) {
@@ -458,18 +492,66 @@ export async function ocrPages(
             }
           }
 
+          if (!best.lines.some((line) => EMAIL_ADDRESS.test(line.text))) {
+            const footerLines = await readSignatureFooterBand(canvas, best.lines, worker, scale);
+            if (footerLines.length > 0) {
+              best = {
+                ...best,
+                lines: mergeLines(
+                  best.lines,
+                  footerLines.map((line) => ({ ...line, text: repairOcrText(line.text) })),
+                ),
+              };
+            }
+          }
+
           const emailFixed = await repairEmailLines(canvas, best.lines, worker, scale);
           if (emailFixed !== best.lines) {
             best = { ...best, lines: emailFixed };
           }
 
-          const texts = best.lines.map((line) => line.text);
+          // Collapse any multi-pass duplicate lines (including adjacent entries whose numbers drifted by 1)
+          // before running document-level list renumbering.
+          const deduped: TextLine[] = [];
+          for (const line of best.lines) {
+            const normalizedText = normalizeUnicodeText(line.text).replace(/\n+/g, " ");
+            const body = lineBody(normalizedText);
+            const bodyLetters = body.replace(/[^\u0980-\u09FF]/g, "");
+            const num = entryNumber(normalizedText);
+            const isDup = deduped.some((prev) => {
+              const prevNum = entryNumber(prev.text);
+              const prevBody = lineBody(prev.text);
+              const prevBodyLetters = prevBody.replace(/[^\u0980-\u09FF]/g, "");
+              const yDiff = Math.abs(prev.y - line.y);
+              if (num !== null && prevNum !== null && num !== prevNum) {
+                // Only collapse distinct list numbers if they are literally the same verbatim line at close y.
+                return yDiff <= Math.max(12, Math.max(prev.size || 10, line.size || 10) * 1.1) && bodyLetters.length >= 12 && bodyLetters === prevBodyLetters;
+              }
+              if (yDiff <= Math.max(6, Math.min(10, Math.max(prev.size || 10, line.size || 10) * 0.7))) {
+                return sameBengaliContent(prev.text, normalizedText) || (bodyLetters.length >= 12 && bodyLetters === prevBodyLetters);
+              }
+              if (yDiff <= Math.max(24, Math.max(prev.size || 10, line.size || 10) * 2.2)) {
+                const prevAll = prev.text.replace(/[^\u0980-\u09FF]/g, "");
+                const currAll = normalizedText.replace(/[^\u0980-\u09FF]/g, "");
+                return prevAll.length >= 12 && prevAll === currAll;
+              }
+              return false;
+            });
+            if (!isDup && !isSootNoise(normalizedText)) {
+              deduped.push({ ...line, text: normalizedText });
+            } else if (!isDup && (/www\.|@/i.test(normalizedText) || EMAIL_ADDRESS.test(normalizedText))) {
+              deduped.push({ ...line, text: normalizedText });
+            }
+          }
+          const texts = deduped.map((line) => line.text);
           const numbered = repairOcrText(texts.join("\n")).split("\n");
           if (numbered.length === texts.length) {
-            const updatedLines = best.lines
+            const updatedLines = deduped
               .map((line, at) => ({ ...line, text: normalizeUnicodeText(numbered[at]) }))
               .filter((line) => line.text.length > 0);
             best = { ...best, lines: updatedLines };
+          } else {
+            best = { ...best, lines: deduped };
           }
 
           best = { ...best, text: buildOcrText(best.lines, best.tables, pageHeight) };
@@ -501,6 +583,18 @@ function bengaliLetters(text: string): number {
 function looksBroken(text: string): boolean {
   const latin = (text.match(/[A-Za-z]{2,}/g) ?? []).length;
   return latin >= 2 || (latin >= 1 && bengaliLetters(text) < 14);
+}
+
+/**
+ * Pure blank-gap / leader soot noise (many short lowercase Latin fragments mixed with scattered 1–2 char
+ * Bengali fragments), distinct from real bilingual office lines containing uppercase acronyms or terms
+ * like PMIS, Personal Data Sheet, PDS, NID Card, or PDF.
+ */
+function isSootNoise(text: string): boolean {
+  if (/www\.|@/i.test(text)) return false;
+  const shortLowerLatin = (text.match(/(?<![A-Za-z])[a-z]{1,4}(?![A-Za-z])/g) ?? []).length;
+  const longBanglaWords = (text.match(/[\u0980-\u09FF]{5,}/g) ?? []).length;
+  return shortLowerLatin >= 4 && longBanglaWords <= 2;
 }
 
 /** The list number a line starts with, in ASCII digits, so ১২ and "12" compare equal. */
@@ -677,11 +771,20 @@ export function preferMaskedLines(base: TextLine[], masked: TextLine[]): TextLin
   const survivors: TextLine[] = [];
   for (const line of kept.sort((left, right) => right.y - left.y)) {
     const number = entryNumber(line.text);
-    const twin = number === null ? -1 : survivors.findIndex((other) => {
-      if (entryNumber(other.text) !== number) return false;
+    const twin = survivors.findIndex((other) => {
       if (Math.abs(other.y - line.y) > Math.max(18, line.size * 2.4)) return false;
       const overlap = Math.min(other.x1, line.x1) - Math.max(other.x0, line.x0);
-      return overlap >= Math.min(other.x1 - other.x0, line.x1 - line.x0) * 0.5;
+      if (overlap < Math.min(other.x1 - other.x0, line.x1 - line.x0) * 0.5) return false;
+      const otherNum = entryNumber(other.text);
+      if (number !== null && otherNum === number) return true;
+      const body = lineBody(line.text);
+      const otherBody = lineBody(other.text);
+      const bLen = body.replace(/[^\u0980-\u09FF]/g, "");
+      const oLen = otherBody.replace(/[^\u0980-\u09FF]/g, "");
+      if (number !== null && otherNum !== null && number !== otherNum) {
+        return bLen.length >= 12 && bLen === oLen;
+      }
+      return bengaliLetters(body) >= 10 && bengaliLetters(otherBody) >= 10 && sameBengaliContent(otherBody, body);
     });
     if (twin < 0) survivors.push(line);
     else survivors[twin] = better(survivors[twin], line);
@@ -734,11 +837,35 @@ export function mergeLines(first: TextLine[], extra: TextLine[]): TextLine[] {
     const same = merged.findIndex((item) => {
       if (samePlace(item, line)) return true;
       const yGap = Math.abs(item.y - line.y);
-      const bandTol = Math.max(6, Math.min(12, Math.max(item.size || 10, line.size || 10) * 0.85));
-      if (yGap <= bandTol && sameBengaliContent(item.text, line.text)) return true;
+      const numItem = entryNumber(item.text);
+      const numLine = entryNumber(line.text);
+      const itemBody = lineBody(item.text).replace(/[^\u0980-\u09FF]/g, "");
+      const lineBodyLetters = lineBody(line.text).replace(/[^\u0980-\u09FF]/g, "");
+      if (numItem !== null && numLine !== null && numItem !== numLine) {
+        if (yGap <= Math.max(12, Math.max(item.size || 10, line.size || 10) * 1.1) && itemBody.length >= 12 && itemBody === lineBodyLetters) {
+          return true;
+        }
+        return false;
+      }
+      const bandTol = Math.max(6, Math.min(9.5, Math.max(item.size || 10, line.size || 10) * 0.68));
+      if (yGap <= bandTol) {
+        if (sameBengaliContent(item.text, line.text)) return true;
+        if (itemBody.length >= 12 && itemBody === lineBodyLetters) return true;
+      } else if (yGap <= 24) {
+        const aB = item.text.replace(/[^\u0980-\u09FF]/g, "");
+        const bB = line.text.replace(/[^\u0980-\u09FF]/g, "");
+        if (aB.length >= 12 && aB === bB && numItem === null && numLine === null) return true;
+      }
       return false;
     });
     if (same >= 0) {
+      const incomingIsWebOrMail = /^https?:|^www\.|\.(?:gov|com|org|edu|net)\b/i.test(line.text) || EMAIL_ADDRESS.test(line.text);
+      const existingHasWebOrMail = /www\.|@/i.test(merged[same].text) || /\.(?:gov|com|org|edu|net)\b/i.test(merged[same].text);
+      if (incomingIsWebOrMail && !existingHasWebOrMail) {
+        seen.add(key);
+        merged.push(line);
+        continue;
+      }
       if (entryNumber(merged[same].text) === null && entryNumber(line.text) !== null && samePlace(merged[same], line)) {
         merged[same] = line;
         seen.add(key);
@@ -784,7 +911,7 @@ async function readLowerBand(
     const context = band.getContext("2d", { willReadFrequently: true });
     if (!context) return [];
     context.drawImage(canvas, 0, top, canvas.width, height, 0, 0, canvas.width, height);
-    await worker.setParameters({ tessedit_pageseg_mode: 6 as never, preserve_interword_spaces: "1" });
+    await worker.setParameters({ tessedit_pageseg_mode: "6" as PSM, preserve_interword_spaces: "1", user_defined_dpi: String(Math.round(72 * scale)) });
     const { data } = await worker.recognize(band, {}, { blocks: true });
     await worker.setParameters(PASSES[0].options);
     const shift = (canvas.height - top - height) / scale;
@@ -796,7 +923,7 @@ async function readLowerBand(
 }
 
 /** One numbered entry of a government distribution list, e.g. "১২. সহকারী পরিচালক…". */
-export const LIST_ENTRY = /^\s*[০-৯0-9]{1,2}\s*[।.)]\s*\S/;
+export const LIST_ENTRY = /^\s*[০-৯0-9]{1,2}\s*[।.),]\s*\S/;
 
 const BENGALI_DIGITS = "০১২৩৪৫৬৭৮৯";
 
@@ -869,7 +996,13 @@ export function holeLines(band: GapBand, read: TextLine[]): TextLine[] {
   );
   if (expected.length === 0) {
     return inside
-      .filter((line) => LIST_ENTRY.test(line.text) || bengaliLetters(line.text) >= 16)
+      .filter((line) => {
+        if (isSootNoise(line.text) || looksBroken(line.text)) return false;
+        const compactLen = Math.max(1, line.text.replace(/\s+/g, "").length);
+        const bn = bengaliLetters(line.text);
+        return (LIST_ENTRY.test(line.text) && bn >= 6) || (bn >= 8 && bn / compactLen >= 0.55);
+      })
+      .filter((line) => !sameBengaliContent(line.text, band.above.text) && !sameBengaliContent(line.text, band.below.text))
       .map((line) => ({ ...line, size: listSize }));
   }
   const placed: TextLine[] = [];
@@ -925,8 +1058,8 @@ export function findGapBands(lines: TextLine[], pageHeight: number): GapBand[] {
     const step = upper.y - lower.y;
     const listGap = missingEntryNumbers(upper.text, lower.text).length > 0 && step > spacing * 1.2;
     if ((step < spacing * 1.7 && !listGap) || step > pageHeight * 0.3) continue;
-    const from = lower.y + (lower.size || 10) * 1.2;
-    const to = upper.y - (upper.size || 10) * 0.2;
+    const from = lower.y + (lower.size || 10) * 0.4;
+    const to = upper.y - (upper.size || 10) * 0.14;
     if (to - from < spacing * 0.5) continue;
     bands.push({ top: pageHeight - to, height: to - from, above: upper, below: lower });
   }
@@ -987,50 +1120,98 @@ async function readGapBand(
     context.drawImage(canvas, 0, top, canvas.width, height, 0, 0, crop.width, crop.height);
     const shift = (canvas.height - top - height) / scale;
     // Sparse text keeps a short entry and its printed number as one line instead of letting layout
-    // analysis merge it into the entry above; dense mode is the fallback when it finds nothing.
+    // analysis merge it into the entry above; dense mode is the fallback when it finds nothing inside.
     const reads: Array<{ mode: number; lines: TextLine[] }> = [];
-    for (const mode of [11, 6]) {
-      await worker.setParameters({ tessedit_pageseg_mode: mode as never, preserve_interword_spaces: "1" });
+    for (const mode of ["11", "6"]) {
+      await worker.setParameters({ tessedit_pageseg_mode: mode as PSM, preserve_interword_spaces: "1", user_defined_dpi: "350" });
       const { data } = await worker.recognize(crop, {}, { blocks: true });
       const lines = cropLines(data, height, shift, scale);
-      reads.push({ mode, lines });
-      if (lines.some((line) => /[\u0980-\u09FF]/.test(line.text))) break;
+      reads.push({ mode: Number(mode), lines });
+      if (holeLines(band, lines).length > 0) break;
     }
     await worker.setParameters(PASSES[0].options);
-    // An entry whose words are followed by a long dotted leader reads as dots across the full width.
-    // Reading the left column alone keeps its words and drops the leader, but only a line that names
-    // one of the hole's missing numbers is trusted; anything else is the neighbour's text.
+    // An entry whose words are followed by a long dotted leader often reads only as leader soot when
+    // neighbor lines are in frame. Cropping strictly inside the gap and cutting off the right-side
+    // dotted leader recovers faint entries like "১১. সিভিল সার্জন".
+    const recoveredFull = holeLines(
+      band,
+      reads.flatMap((read) => read.lines),
+    ).filter(
+      (line) =>
+        bengaliLetters(line.text) >= 8 &&
+        !sameBengaliContent(lineBody(line.text), lineBody(band.above.text)) &&
+        !sameBengaliContent(lineBody(line.text), lineBody(band.below.text)),
+    );
     const expected = missingEntryNumbers(band.above.text, band.below.text);
-    const narrowSourceWidth = Math.round(canvas.width * 0.45);
+    const narrowSourceWidth = Math.round(canvas.width * 0.44);
     if (
-      expected.length > 0 &&
+      recoveredFull.length === 0 &&
       narrowSourceWidth > 0 &&
-      !reads.some((read) => read.lines.some((line) => /[\u0980-\u09FF]/.test(line.text)))
+      (expected.length > 0 || LIST_ENTRY.test(band.above.text) || LIST_ENTRY.test(band.below.text))
     ) {
-      const narrow = document.createElement("canvas");
-      narrow.width = Math.max(1, Math.round(canvas.width * 0.9));
-      narrow.height = height * 2;
-      try {
-        const narrowContext = narrow.getContext("2d", { willReadFrequently: true });
-        if (narrowContext) {
-          narrowContext.filter = "grayscale(1) contrast(1.45)";
-          narrowContext.drawImage(canvas, 0, top, narrowSourceWidth, height, 0, 0, narrow.width, narrow.height);
-          for (const mode of [7, 6]) {
-            await worker.setParameters({ tessedit_pageseg_mode: mode as never, preserve_interword_spaces: "1" });
-            const { data } = await worker.recognize(narrow, {}, { blocks: true });
-            const lines = cropLines(data, height, shift, scale).filter((line) =>
-              expected.includes(entryNumber(line.text) ?? ""),
-            );
-            if (lines.some((line) => /[\u0980-\u09FF]/.test(line.text))) {
-              reads.push({ mode, lines });
-              break;
+      const isoTop = Math.max(0, Math.round(band.top * scale));
+      const isoBottom = Math.min(canvas.height, Math.round((band.top + band.height) * scale));
+      const isoH = isoBottom - isoTop;
+      if (isoH >= 12) {
+        const whitePad = 20;
+        const up = 3;
+        const narrow = document.createElement("canvas");
+        narrow.width = Math.max(1, Math.round(narrowSourceWidth * up) + whitePad * 2);
+        narrow.height = Math.round(isoH * up) + whitePad * 2;
+        try {
+          const narrowContext = narrow.getContext("2d", { willReadFrequently: true });
+          if (narrowContext) {
+            for (const contrast of ["grayscale(1) contrast(1.28)", "grayscale(1) contrast(1.38)"]) {
+              let foundInContrast = false;
+              narrowContext.fillStyle = "#ffffff";
+              narrowContext.fillRect(0, 0, narrow.width, narrow.height);
+              narrowContext.imageSmoothingEnabled = true;
+              narrowContext.imageSmoothingQuality = "high";
+              narrowContext.filter = contrast;
+              narrowContext.drawImage(
+                canvas,
+                0,
+                isoTop,
+                narrowSourceWidth,
+                isoH,
+                whitePad,
+                whitePad,
+                Math.round(narrowSourceWidth * up),
+                Math.round(isoH * up),
+              );
+              narrowContext.filter = "none";
+              const isoShiftY = (canvas.height - isoTop - isoH) / scale;
+              const effScale = scale * up;
+              for (const mode of ["7", "6"]) {
+                await worker.setParameters({ tessedit_pageseg_mode: mode as PSM, preserve_interword_spaces: "1", user_defined_dpi: "350" });
+                const { data } = await worker.recognize(narrow, {}, { blocks: true });
+                const mapped = toLines(data, narrow.height, narrow.width, effScale)
+                  .map((l) => ({
+                    ...l,
+                    x0: l.x0 - whitePad / effScale,
+                    x1: l.x1 - whitePad / effScale,
+                    y: isoShiftY + l.y - whitePad / effScale,
+                  }))
+                  .filter(
+                    (line) =>
+                      (expected.length > 0 && expected.includes(entryNumber(line.text) ?? "")) ||
+                      LIST_ENTRY.test(line.text) ||
+                      bengaliLetters(line.text) >= 8,
+                  );
+                if (mapped.some((line) => /[\u0980-\u09FF]/.test(line.text))) {
+                  reads.push({ mode: Number(mode), lines: mapped });
+                  foundInContrast = true;
+                  break;
+                }
+              }
+              if (foundInContrast) break;
             }
+            await worker.setParameters(PASSES[0].options);
           }
-          await worker.setParameters(PASSES[0].options);
+        } finally {
+          narrow.width = 0;
+          narrow.height = 0;
         }
-      } finally {
-        narrow.width = 0;
-        narrow.height = 0;
       }
     }
     return reads[reads.length - 1].lines;
@@ -1156,56 +1337,179 @@ async function readMissedHintBands(
 ): Promise<TextLine[]> {
   if (canvas.width <= 0 || canvas.height <= 0 || hints.length === 0) return [];
   const pageHeight = canvas.height / scale;
-  const bandHints = hints.filter(
-    (hint) =>
-      (hint.kind === "band" || hint.kind === "url" || hint.kind === "email") &&
-      hint.y > pageHeight * 0.05 &&
-      hint.y < pageHeight * 0.96 &&
-      hint.x1 - hint.x0 >= 24 &&
-      !lines.some((line) => Math.abs(line.y - hint.y) <= Math.max(9, hint.size * 0.9)),
-  );
+  const bandHints = hints.filter((hint) => {
+    if ((hint.kind !== "band" && hint.kind !== "url" && hint.kind !== "email") || hint.x1 - hint.x0 < 20) {
+      return false;
+    }
+    if (hint.y <= pageHeight * 0.03 || hint.y >= pageHeight * 0.97) return false;
+    if (hint.kind === "url") {
+      return !lines.some((l) => l.text.toLowerCase().includes(hint.text.toLowerCase()));
+    }
+    if (hint.kind === "band" && /^www\./i.test(hint.text)) {
+      return !lines.some((l) => Math.abs(l.y - hint.y) <= Math.max(10, hint.size) && /www\.|\.(?:gov|com|org|edu|net)\b/i.test(l.text));
+    }
+    if (hint.kind === "email" || /@/.test(hint.text)) {
+      return !lines.some((l) => EMAIL_ADDRESS.test(l.text) && Math.abs(l.y - hint.y) <= Math.max(10, hint.size));
+    }
+    // Only re-read plain prose bands when whole-page OCR missed the row completely (>1.4x line height
+    // clear), so normal body paragraphs and signature lines are not re-cropped into noisy duplicates.
+    const sameRowTol = Math.max(16, hint.size * 1.45);
+    return !lines.some(
+      (line) =>
+        Math.abs(line.y - hint.y) <= sameRowTol &&
+        (bengaliLetters(line.text) >= 3 || /www\.|@/i.test(line.text)),
+    );
+  });
   if (bandHints.length === 0) return [];
 
-  const groups: Array<{ y: number; size: number }> = [];
-  for (const hint of bandHints.sort((a, b) => b.y - a.y)) {
-    const prev = groups[groups.length - 1];
-    if (prev && Math.abs(prev.y - hint.y) <= 10) {
+  const groups: Array<{ y: number; x0: number; x1: number; size: number; urlOrEmail: boolean; isUrl: boolean; hasEmail: boolean }> = [];
+  // Prioritize URL and email bands first so body prose hints never exhaust the group cap before headers/footers.
+  const orderedHints = [...bandHints].sort((a, b) => {
+    const aSpecial = a.kind === "url" || a.kind === "email" || /www\.|@/i.test(a.text) ? 1 : 0;
+    const bSpecial = b.kind === "url" || b.kind === "email" || /www\.|@/i.test(b.text) ? 1 : 0;
+    if (aSpecial !== bSpecial) return bSpecial - aSpecial;
+    return b.y - a.y;
+  });
+  for (const hint of orderedHints) {
+    const isUrl = hint.kind === "url" || (/www\./i.test(hint.text) && !/@/.test(hint.text));
+    const hasEmail = hint.kind === "email" || /@/.test(hint.text);
+    const isUrlOrEmail = isUrl || hasEmail;
+    const prev = groups.find((g) => Math.abs(g.y - hint.y) <= (isUrlOrEmail ? 3 : 8));
+    if (prev) {
       prev.size = Math.max(prev.size, hint.size);
+      prev.x0 = Math.min(prev.x0, hint.x0);
+      prev.x1 = Math.max(prev.x1, hint.x1);
+      prev.urlOrEmail = prev.urlOrEmail || isUrlOrEmail;
+      prev.isUrl = prev.isUrl || isUrl;
+      prev.hasEmail = prev.hasEmail || hasEmail;
     } else {
-      groups.push({ y: hint.y, size: hint.size });
+      groups.push({ y: hint.y, x0: hint.x0, x1: hint.x1, size: hint.size, urlOrEmail: isUrlOrEmail, isUrl, hasEmail });
     }
-    if (groups.length >= 6) break;
+    if (groups.length >= 14) break;
   }
 
+  const pageWidth = canvas.width / scale;
   const found: TextLine[] = [];
   for (const band of groups) {
-    const pad = Math.round(Math.max(12, band.size * 1.4) * scale);
+    const padPt = band.urlOrEmail ? Math.max(6, band.size * 0.72) : Math.max(10, band.size * 1.1);
+    const padPx = Math.round(padPt * scale);
     const centerPx = canvas.height - band.y * scale;
-    const top = Math.max(0, Math.round(centerPx - pad));
-    const bottom = Math.min(canvas.height, Math.round(centerPx + pad));
+    const top = Math.max(0, Math.round(centerPx - padPx));
+    const bottom = Math.min(canvas.height, Math.round(centerPx + padPx));
     const height = bottom - top;
-    if (height < 12) continue;
+    if (height < 10) continue;
+
+    // Crop horizontally around narrow URL/email targets. Only strip underlines on wide/table bands;
+    // skipping stripCellUnderline on narrow blue links preserves lowercase descenders like `g`.
+    const left = band.urlOrEmail ? Math.max(0, Math.round((band.x0 - 18) * scale)) : 0;
+    const right = band.urlOrEmail
+      ? Math.min(canvas.width, Math.round(Math.min(pageWidth, band.x1 + 24) * scale))
+      : canvas.width;
+    const width = right - left;
+    if (width < 20) continue;
+
+    const up = band.urlOrEmail ? (scale >= 3 ? 2.4 : 3.2) : 2;
+    const whitePad = band.urlOrEmail ? 20 : 0;
     const crop = document.createElement("canvas");
-    crop.width = canvas.width * 2;
-    crop.height = height * 2;
+    crop.width = Math.round(width * up) + whitePad * 2;
+    crop.height = Math.round(height * up) + whitePad * 2;
     try {
       const ctx = crop.getContext("2d", { willReadFrequently: true });
       if (!ctx) continue;
       ctx.fillStyle = "#ffffff";
       ctx.fillRect(0, 0, crop.width, crop.height);
       ctx.imageSmoothingEnabled = true;
-      ctx.filter = "grayscale(1) contrast(1.32)";
-      ctx.drawImage(canvas, 0, top, canvas.width, height, 0, 0, crop.width, crop.height);
+      ctx.imageSmoothingQuality = "high";
+      ctx.filter = band.urlOrEmail ? "grayscale(1) contrast(1.25)" : "grayscale(1) contrast(1.28)";
+      ctx.drawImage(canvas, left, top, width, height, whitePad, whitePad, Math.round(width * up), Math.round(height * up));
       ctx.filter = "none";
-      stripCellUnderline(ctx, crop.width, crop.height);
-      await worker.setParameters({ tessedit_pageseg_mode: 6 as never, preserve_interword_spaces: "1" });
+      if (!band.urlOrEmail) {
+        stripCellUnderline(ctx, crop.width, crop.height);
+      }
+      await worker.setParameters({
+        tessedit_pageseg_mode: (band.urlOrEmail ? "7" : "6") as PSM,
+        preserve_interword_spaces: "1",
+        user_defined_dpi: "350",
+      });
       const { data } = await worker.recognize(crop, {}, { blocks: true });
       await worker.setParameters(PASSES[0].options);
-      const shift = (canvas.height - top - height) / scale;
-      for (const line of cropLines(data, height, shift, scale)) {
-        if (Math.abs(line.y - band.y) > Math.max(12, band.size * 1.6)) continue;
-        if (bengaliLetters(line.text) >= 3 || /[a-z0-9.-]+\.[a-z]{2,}/i.test(line.text) || EMAIL_ADDRESS.test(line.text)) {
-          found.push(line);
+      const shiftY = (canvas.height - top - height) / scale;
+      const shiftX = (left - whitePad / up) / scale;
+      const effScale = scale * up;
+      const mapped = toLines(data, crop.height, crop.width, effScale).map((rawLine) => ({
+        ...rawLine,
+        x0: rawLine.x0 + shiftX,
+        x1: rawLine.x1 + shiftX,
+        y: shiftY + rawLine.y - whitePad / effScale,
+      }));
+      let recoveredBandEmail: TextLine | null = null;
+      if (band.hasEmail && !mapped.some((l) => EMAIL_ADDRESS.test(repairOcrText(l.text)))) {
+        const spanPt = band.x1 - band.x0;
+        const hasLabel = mapped.some((l) => /ই[- ]?মেইল|e-?mail/i.test(l.text));
+        for (const frac of [0.23, 0.27, 0.31]) {
+          if (recoveredBandEmail) break;
+          const subLeft = Math.max(0, Math.round((band.x0 + spanPt * frac) * scale));
+          const subRight = Math.min(canvas.width, Math.round(Math.min(pageWidth, band.x1 + 14) * scale));
+          const subW = subRight - subLeft;
+          if (subW < 40) continue;
+          const sub = document.createElement("canvas");
+          sub.width = Math.round(subW * 3) + whitePad * 2;
+          sub.height = Math.round(height * 3) + whitePad * 2;
+          try {
+            const sctx = sub.getContext("2d", { willReadFrequently: true });
+            if (!sctx) continue;
+            sctx.fillStyle = "#ffffff";
+            sctx.fillRect(0, 0, sub.width, sub.height);
+            sctx.imageSmoothingEnabled = true;
+            sctx.imageSmoothingQuality = "high";
+            sctx.drawImage(canvas, subLeft, top, subW, height, whitePad, whitePad, Math.round(subW * 3), Math.round(height * 3));
+            await worker.setParameters({ tessedit_pageseg_mode: "7" as PSM, preserve_interword_spaces: "1", user_defined_dpi: "350" });
+            const subRead = await worker.recognize(sub, {}, { blocks: true });
+            await worker.setParameters(PASSES[0].options);
+            const cleaned = repairOcrText((subRead.data.text ?? "").replace(/\s*@\s*/g, "@").replace(/\s*\.\s*/g, "."));
+            const m = EMAIL_ADDRESS.exec(cleaned)?.[0];
+            if (m) {
+              recoveredBandEmail = {
+                spans: [],
+                cells: [],
+                text: `${hasLabel ? "ই-মেইল: " : ""}${m.toLowerCase()}`,
+                x0: band.x0,
+                x1: band.x1,
+                y: band.y,
+                size: band.size,
+                bold: false,
+                align: "right",
+              };
+            }
+          } finally {
+            sub.width = 0;
+            sub.height = 0;
+          }
+        }
+      }
+      if (recoveredBandEmail) {
+        found.push(recoveredBandEmail);
+        continue;
+      }
+      for (const line of mapped) {
+        const yTol = band.urlOrEmail ? Math.max(12, band.size * 1.4) : Math.max(10, band.size * 1.2);
+        if (Math.abs(line.y - band.y) > yTol) continue;
+        const normalizedText = repairOcrText(
+          line.text
+            .replace(/\b(www\.[a-z0-9-]+(?:\.[a-z0-9-]+)*)\s*[,;.]\s*(gov|com|org|edu|net)\s*[,;.]\s*(bd)\b/gi, "$1.$2.$3")
+            .replace(/\b(www\.[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:gov|com|org|edu|net))\s+(bd)\b/gi, "$1.$2"),
+        );
+        const candidate = normalizedText === line.text ? line : { ...line, text: normalizedText };
+        if (band.urlOrEmail) {
+          if (
+            bengaliLetters(candidate.text) >= 3 ||
+            /[a-z0-9.-]+\.[a-z]{2,}/i.test(candidate.text) ||
+            EMAIL_ADDRESS.test(candidate.text)
+          ) {
+            found.push(candidate);
+          }
+        } else if (bengaliLetters(candidate.text) >= 6 && !looksBroken(candidate.text)) {
+          found.push(candidate);
         }
       }
     } finally {
@@ -1214,6 +1518,68 @@ async function readMissedHintBands(
     }
   }
   return found;
+}
+
+/**
+ * Re-reads the bottom signature band when a letter has a signature block near the footer but no
+ * email address was recovered below it, stripping underlines so `ই-মেইল: info@...` isn't lost.
+ */
+async function readSignatureFooterBand(
+  canvas: HTMLCanvasElement,
+  lines: TextLine[],
+  worker: OcrWorker,
+  scale = RENDER_SCALE,
+): Promise<TextLine[]> {
+  if (canvas.width <= 0 || canvas.height <= 0 || lines.length === 0) return [];
+  const pageHeight = canvas.height / scale;
+  const pageWidth = canvas.width / scale;
+  const sortedByY = [...lines].sort((a, b) => a.y - b.y);
+  const lowestLine = sortedByY[0];
+  const lowest = lowestLine.y;
+  if (lowest > pageHeight * 0.25) return [];
+  const bandBottomPt = Math.max(12, Math.min(pageHeight * 0.14, lowest + 6));
+  const top = Math.max(0, Math.round(canvas.height - bandBottomPt * scale));
+  const height = canvas.height - top;
+  if (height < 24) return [];
+  // Restrict horizontally to the signature column so stripCellUnderline detects the short email underline.
+  const left = Math.max(0, Math.round((lowestLine.x0 - 40) * scale));
+  const right = Math.min(canvas.width, Math.round(Math.max(lowestLine.x1 + 90, pageWidth * 0.94) * scale));
+  const width = right - left;
+  if (width < 40) return [];
+  const up = scale >= 3 ? 2.0 : 2.6;
+  const pad = 20;
+  const crop = document.createElement("canvas");
+  crop.width = Math.round(width * up) + pad * 2;
+  crop.height = Math.round(height * up) + pad * 2;
+  try {
+    const ctx = crop.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return [];
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, crop.width, crop.height);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.filter = "grayscale(1) contrast(1.25)";
+    ctx.drawImage(canvas, left, top, width, height, pad, pad, Math.round(width * up), Math.round(height * up));
+    ctx.filter = "none";
+    stripCellUnderline(ctx, crop.width, crop.height);
+    await worker.setParameters({ tessedit_pageseg_mode: "6" as PSM, preserve_interword_spaces: "1", user_defined_dpi: "350" });
+    const { data } = await worker.recognize(crop, {}, { blocks: true });
+    await worker.setParameters(PASSES[0].options);
+    const shiftY = (canvas.height - top - height) / scale;
+    const shiftX = (left - pad / up) / scale;
+    const effScale = scale * up;
+    const rawLines = toLines(data, crop.height, crop.width, effScale).map((l) => ({
+      ...l,
+      text: repairOcrText(l.text.replace(/\s*@\s*/g, "@").replace(/([a-z0-9._%+-]+@[a-z0-9-]+)\s*[,;.]\s*(gov|com|org|net|bd)/gi, "$1.$2")),
+      x0: l.x0 + shiftX,
+      x1: l.x1 + shiftX,
+      y: shiftY + l.y - pad / effScale,
+    }));
+    return rawLines.filter((l) => EMAIL_ADDRESS.test(l.text) || EMAIL_LINE.test(l.text));
+  } finally {
+    crop.width = 0;
+    crop.height = 0;
+  }
 }
 
 const EMAIL_LINE = /(?:^|\s)(?:ই[- ]?মেইল|e-?mail)(?!ে)\s*[:\-–—]/i;
@@ -1261,11 +1627,12 @@ async function repairEmailLines(
       context.fillStyle = "#ffffff";
       context.fillRect(0, 0, crop.width, crop.height);
       context.imageSmoothingEnabled = true;
+      context.imageSmoothingQuality = "high";
       context.filter = "grayscale(1) contrast(1.32)";
       context.drawImage(canvas, left, top, width, height, pad, pad, Math.round(width * up), Math.round(height * up));
       context.filter = "none";
       stripCellUnderline(context, crop.width, crop.height);
-      await worker.setParameters({ tessedit_pageseg_mode: 7 as never, preserve_interword_spaces: "1" });
+      await worker.setParameters({ tessedit_pageseg_mode: "7" as PSM, preserve_interword_spaces: "1", user_defined_dpi: "350" });
       const { data } = await worker.recognize(crop, {}, { blocks: true });
       await worker.setParameters(PASSES[0].options);
       const rawText = (data.text ?? "").replace(/\s*@\s*/g, "@").replace(/\s*\.\s*/g, ".");
@@ -1285,6 +1652,7 @@ async function repairEmailLines(
               tctx.fillStyle = "#ffffff";
               tctx.fillRect(0, 0, tailCrop.width, tailCrop.height);
               tctx.imageSmoothingEnabled = true;
+              tctx.imageSmoothingQuality = "high";
               tctx.filter = "grayscale(1) contrast(1.35)";
               tctx.drawImage(
                 canvas,
@@ -1299,7 +1667,7 @@ async function repairEmailLines(
               );
               tctx.filter = "none";
               stripCellUnderline(tctx, tailCrop.width, tailCrop.height);
-              await worker.setParameters({ tessedit_pageseg_mode: 7 as never, preserve_interword_spaces: "1" });
+              await worker.setParameters({ tessedit_pageseg_mode: "7" as PSM, preserve_interword_spaces: "1", user_defined_dpi: "350" });
               const tailRead = await worker.recognize(tailCrop, {}, { blocks: true });
               await worker.setParameters(PASSES[0].options);
               const tailRaw = (tailRead.data.text ?? "").replace(/\s*@\s*/g, "@").replace(/\s*\.\s*/g, ".");
@@ -1336,7 +1704,20 @@ export async function renderPage(pdf: PdfDocument, pageNumber: number, scale = R
   if (!context) throw new Error("Canvas is unavailable in this browser.");
   context.fillStyle = "#ffffff";
   context.fillRect(0, 0, canvas.width, canvas.height);
-  await page.render({ canvas, canvasContext: context, viewport }).promise;
+  context.imageSmoothingEnabled = true;
+  context.imageSmoothingQuality = "high";
+  // pdf.js resets `imageSmoothingEnabled = false` on scanned PDFs lacking `/Interpolate true`,
+  // producing nearest-neighbor staircase pixels at 2x/3x scale that degrade LSTM OCR.
+  Object.defineProperty(context, "imageSmoothingEnabled", {
+    configurable: true,
+    get: () => true,
+    set: () => {},
+  });
+  try {
+    await page.render({ canvas, canvasContext: context, viewport }).promise;
+  } finally {
+    delete (context as unknown as Record<string, unknown>).imageSmoothingEnabled;
+  }
   return canvas;
 }
 
@@ -1566,6 +1947,7 @@ export function toLines(
       if (/^[A-Za-z]{1,5}\)$/.test(text)) return null;
       if (bengaliLinesCount >= 6 && /^[A-Za-z.,:;)]{1,4}$/.test(text)) return null;
       if (bengaliLinesCount >= 6 && /^(?:[a-z]{1,4}|[A-Za-z]{2,4})\s+(?:[a-z]{2,4}|[০-৯0-9])$/.test(text)) return null;
+      if (bengaliLinesCount >= 6 && /^[০-৯0-9]{1,2}[।.)]\s*[০-৯0-9]{0,2}$/.test(text)) return null;
       const height = lineHeight(line);
       const span: TextSpan = {
         text,

@@ -2,6 +2,8 @@
 
 import { useMemo, useState } from "react";
 import { Check, Copy, Keyboard, ListFilter, Sigma, Type } from "lucide-react";
+import { getBengaliFont, type BengaliFontId } from "@/lib/conversion/fonts";
+import { FontPicker } from "./font-picker";
 import {
   stem,
   stopwordCounts,
@@ -25,22 +27,28 @@ const panel: React.CSSProperties = {
 export function TypingTool() {
   const [roman, setRoman] = useState("ami bangla likhi");
   const [scheme, setScheme] = useState<"avro" | "itrans">("avro");
+  const [font, setFont] = useState<BengaliFontId>("kalpurush");
   const [copied, setCopied] = useState(false);
   const bengali = scheme === "avro" ? transliterate(roman) : transliterateItrans(roman);
+  const fontSpec = getBengaliFont(font);
   return (
     <div style={panel}>
       <label htmlFor="roman-typing" style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 600 }}>
         <Keyboard size={16} /> রোমানে লিখুন
       </label>
-      <select
-        aria-label="লেখার নিয়ম"
-        className="select"
-        value={scheme}
-        onChange={(event) => setScheme(event.target.value === "itrans" ? "itrans" : "avro")}
-      >
-        <option value="avro">Avro ধাঁচ (ami, kemon acho)</option>
-        <option value="itrans">ITRANS (rAma, saMskRRita)</option>
-      </select>
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+        <select
+          aria-label="লেখার নিয়ম"
+          className="select"
+          style={{ flex: "1 1 220px" }}
+          value={scheme}
+          onChange={(event) => setScheme(event.target.value === "itrans" ? "itrans" : "avro")}
+        >
+          <option value="avro">Avro ধাঁচ (ami, kemon acho)</option>
+          <option value="itrans">ITRANS (rAma, saMskRRita)</option>
+        </select>
+        <FontPicker id="typing-font" value={font} onChange={setFont} compact showSample={false} />
+      </div>
       <textarea
         id="roman-typing"
         className="textarea"
@@ -50,9 +58,9 @@ export function TypingTool() {
         placeholder={scheme === "avro" ? "ami kemon acho — bangla hobe" : "rAma saMskRRita — bangla hobe"}
       />
       <p className="tools__hint" style={{ margin: 0 }}>
-        বাংলায়
+        বাংলায় ({fontSpec.name})
       </p>
-      <output className="bangla-book" aria-live="polite" style={{ fontSize: "1.35rem", lineHeight: 1.75 }}>
+      <output className="bangla-book" aria-live="polite" style={{ fontFamily: fontSpec.cssFamily, fontSize: "1.4rem", lineHeight: 1.75 }}>
         {bengali || "…"}
       </output>
       <button

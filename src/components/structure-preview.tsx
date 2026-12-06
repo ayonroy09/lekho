@@ -4,11 +4,28 @@ import type { PreviewBlock } from "@/lib/types";
  * Renders the same block structure that was written into the .docx, so the right-hand pane
  * shows the Word layout (headings, paragraphs, tables) rather than a plain text dump.
  */
-export function StructurePreview({ blocks, pageNumber, lines, fallback }: { blocks?: PreviewBlock[]; pageNumber: number; lines: number; fallback: string }) {
+export function StructurePreview({
+  blocks,
+  pageNumber,
+  lines,
+  fallback,
+  fontFamily,
+}: {
+  blocks?: PreviewBlock[];
+  pageNumber: number;
+  lines: number;
+  fallback: string;
+  fontFamily?: string;
+}) {
   const body = blocks && blocks.length > 0 ? blocks : [{ kind: "paragraph", text: fallback, align: "left", size: 11, indent: 0 } as PreviewBlock];
 
   return (
-    <article className="preview-page" lang="bn" aria-label={`রূপান্তরিত লেখা, পৃষ্ঠা ${pageNumber}`}>
+    <article
+      className="preview-page"
+      lang="bn"
+      aria-label={`রূপান্তরিত লেখা, পৃষ্ঠা ${pageNumber}`}
+      style={fontFamily ? { fontFamily } : undefined}
+    >
       <div className="preview-page__head">
         <span>পৃষ্ঠা {pageNumber}</span>
         <span>{lines} লাইন</span>

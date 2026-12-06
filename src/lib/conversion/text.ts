@@ -96,8 +96,12 @@ export function stripLeaders(raw: string): string {
     // Fill-in blanks in a sentence or at end of line often OCR as zero-dash sequences ("০--০-২ ২২") or trailing "--১:".
     .replace(/(?:\s+|^)[০-৯0-9]{1,2}\s*[-\u2013\u2014]{1,3}\s*[০-৯0-9]{1,2}(?:[-\u2013\u2014.\s]+[০-৯0-9]{1,3}){1,3}(?=\s|$)/gu, " ")
     .replace(/(?<=\S)[,\s]*[-\u2013\u2014]{2,}[০-৯0-9]{1,3}[:;.]?$/u, "")
-    // 3x uniform-block reads can emit a long run of hyphens/dots plus trailing leader digits/letters.
+    // 3x uniform-block reads can emit a long run of hyphens/dots or 8+ leader digits after punctuation ("-০০০১১০১০১৩৩০৩০৩১০১").
+    .replace(/(?<=\S)[,\s]*[-–—]{1,4}[০-৯0-9]{7,}[০-৯0-9\u0980-\u09FFa-z\s,;:.–—_\[\]()-]*$/u, "")
+    .replace(/(?<=\S)\s+(?:[০-৯0-9]\s*){8,}[\u0980-\u09FF0-9০-৯\s,;:.–—_\[\]()-]*$/u, "")
     .replace(/(?<=\S)[,\s]*[-–—]{3,}[০-৯0-9a-z\u0980-\u09FF\s,;:.–—_\[\]()-]{1,32}$/u, "")
+    // Long repeated leader character runs (4+ of ত/এ/শ/খ) optionally preceded by hyphens/digits, without eating real words.
+    .replace(/(?<=\S)[,\s\-–—০-৯0-9]*(?:[\u0980-\u09FF০-৯]{0,4}(?:([তএশখ])\1{3,}|(?:[তএশখ]{1,3}\s+){3,}))(?:[তএশখ]{1,4}|\s+[\u0980-\u09FF০-৯]{1,3}){0,4}[\s,;:.–—_\[\]()-]*(?=\s|$)/gu, "")
     // Repeating single/short Bengali leader glyphs mixed with spaces or single ASCII/Bengali digits ("এ এএতএ তততততত", "১১১০০০১৬১ এ০এ...").
     .replace(/(?<=[\u0980-\u09FF][,\s]+)([০-৯]{3,}[\u0980-\u09FF০-৯\s\[\]()]{4,}|(?:[\u0980-\u09FF]{1,2}\s+){3,}[\u0980-\u09FF\s,;.]*)$/u, "")
     // A leader re-read again and again as one short token ("তত তত তত", "eee ee eee") is the same
@@ -111,9 +115,10 @@ export function stripLeaders(raw: string): string {
     )
     // Lowercase Latin/short-Bangla leader noise ("eee", "eeeeeeeee eens", "eee een cence...") trailing a Bengali line.
     .replace(
-      /(?<=[\u0980-\u09FF0-9০-৯][\u0980-\u09FF0-9০-৯\s,;:\-–—।]{12,})[,\s]+(?:[a-z]*([a-z])\1{2,}[a-z]*(?:\s+[a-z\u0980-\u09FF০-৯]{1,8}){0,8}|(?:[a-z]{1,8}\s+){2,}[a-z]{1,8}(?:\s+[\u0980-\u09FF০-৯]{1,3}){0,3})[:;\s.,]*$/u,
+      /(?<=[\u0980-\u09FF0-9০-৯][\u0980-\u09FF0-9০-৯\s,;:\-–—।]{12,})[,\s]+(?:[a-z]*([a-z])\1{2,}[a-z]*(?:\s+[a-z\u0980-\u09FF০-৯]{1,28}){0,8}|(?:[a-z]{1,28}\s+){2,}[a-z]{1,28}(?:\s+[\u0980-\u09FF০-৯]{1,3}){0,3})[:;\s.,]*$/u,
       "",
     )
+    .replace(/(?<=[\u0980-\u09FF][\u0980-\u09FF\s,;:\-–—।]{12,})[,\s]+(?:[\u0980-\u09FF]{1,3}\s+){2,}[০-৯0-9]{2,5}$/u, "")
     .replace(/(?<=[\u0980-\u09FF][\u0980-\u09FF\s,;:\-–—।]{12,})[,\s]+[০-৯]{1,3}(?:\s+[a-z]{2,8})?[:;]?$/u, "")
     .replace(/^(\s*[০-৯0-9]{1,2}\s*[.)])\s*[.,;:।]+\s*/u, "$1 ")
     .replace(/,\s*;+$/u, ",")

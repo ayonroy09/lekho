@@ -21,6 +21,8 @@ const TYPES: Record<string, string> = {
   ".png": "image/png",
   ".json": "application/json",
   ".woff2": "font/woff2",
+  ".ttf": "font/ttf",
+  ".wasm": "application/wasm",
   ".txt": "text/plain; charset=utf-8",
 };
 
@@ -89,6 +91,12 @@ try {
   const worker = await fetch(`${site}/pdf.worker.min.mjs`);
   const workerBody = await worker.text();
   check("pdf.js worker is published", worker.status === 200 && workerBody.length > 100_000, `${workerBody.length} bytes`);
+
+  for (const fontFile of ["HindSiliguri-Regular.ttf", "Kalpurush-Regular.ttf", "NotoSansBengali-Regular.ttf", "NotoSerifBengali-Regular.ttf"]) {
+    const fontRes = await fetch(`${site}/fonts/${fontFile}`);
+    const fontBytes = await fontRes.arrayBuffer();
+    check(`font ${fontFile} is published`, fontRes.status === 200 && fontBytes.byteLength > 50_000, `${fontBytes.byteLength} bytes`);
+  }
 
   const scripts = [...homeHtml.matchAll(/src="([^"]+\.js)"/g)].map((match) => match[1]);
   check("home page references client chunks", scripts.length > 0);

@@ -2,7 +2,9 @@
 
 import { useState } from "react";
 import { Check, ChevronLeft, ChevronRight, Copy, FileDown } from "lucide-react";
+import { getBengaliFont, type BengaliFontId } from "@/lib/conversion/fonts";
 import type { DocumentView, PageView } from "@/lib/types";
+import { FontPicker } from "./font-picker";
 import { QualityStamp, SourceLabel } from "./status-pill";
 import { PdfPageCanvas } from "./pdf-page-canvas";
 import { StructurePreview } from "./structure-preview";
@@ -13,12 +15,16 @@ export function ProofSheet({
   fileUrl,
   onDownload,
   initialPage = 0,
+  font = "hind-siliguri",
+  onFontChange,
 }: {
   document: DocumentView;
   pages: PageView[];
   fileUrl: string;
   onDownload: () => void;
   initialPage?: number;
+  font?: BengaliFontId;
+  onFontChange?: (next: BengaliFontId) => void;
 }) {
   const [index, setIndex] = useState(Math.min(initialPage, Math.max(0, pages.length - 1)));
   const [copied, setCopied] = useState(false);
@@ -70,6 +76,7 @@ export function ProofSheet({
             <ChevronRight size={18} />
           </button>
         </div>
+        {onFontChange && <FontPicker id="proof-font" value={font} onChange={onFontChange} compact showSample={false} />}
         <button type="button" className="btn btn--quiet btn--small" onClick={copyText}>
           {copied ? <Check size={15} /> : <Copy size={15} />}
           {copied ? "কপি হয়েছে" : "লেখা কপি"}
@@ -115,6 +122,7 @@ export function ProofSheet({
                 pageNumber={page.pageNumber}
                 lines={page.lines}
                 fallback={page.text}
+                fontFamily={getBengaliFont(font).cssFamily}
               />
             )}
           </div>

@@ -32,8 +32,8 @@ Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
 in the Software without restriction, including without limitation the rights
 to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is furnished
-to do so, subject to the following conditions:
+copies, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
 
 The above copyright notice and this permission notice shall be included in all
 copies or substantial portions of the Software.
@@ -54,7 +54,7 @@ by Aniruddha Adhikary (<https://github.com/banglakit/converter>), with its bigra
 (`src/lib/conversion/data/bijoy-llr.ts`), English wordlist (`data/english-words.ts`) and golden
 conversion vectors used in `tests/bijoy.test.ts`. MIT notice: Copyright (c) 2025 Aniruddha Adhikary;
 permission is granted, free of charge, to use, copy, modify, merge, publish, distribute, sublicense
-and/or sell copies, provided this notice is included. THE SOFTWARE SOFTWARE IS PROVIDED "AS IS".
+and/or sell copies, provided this notice is included. THE SOFTWARE IS PROVIDED "AS IS".
 
 ### bnbphoneticparser — MIT
 
@@ -83,14 +83,16 @@ indic-transliteration. MIT, Copyright (c) 2025 Joy; same terms as above.
 
 ### Fonts
 
-- **Tiro Bangla** — Google Fonts, SIL Open Font License 1.1. Display face in the app.
-- **Hind Siliguri** — Google Fonts, SIL Open Font License 1.1. UI/body face, and embedded
-  (Regular + Bold, `w:embedRegular`) in every generated `.docx` so the file renders correctly on a
-  computer with no Bengali font installed.
-- **Noto Serif Bengali** — Google Fonts, SIL Open Font License 1.1. Embedded in the committed test
-  fixture PDF only.
-- **Kalpurush** — Tanbin Islam Siyam / OmicronLab, SIL Open Font License 1.1 with Reserved Font Name.
-  `public/fonts/Kalpurush-Regular.ttf`; Bengali reading copy on the site (`.bangla-book`).
+Every bundled Bengali typeface carries the **SIL Open Font License 1.1**, ships inside `public/fonts/`, and can be embedded directly inside exported `.docx` files and previewed live in the UI:
+
+- **Hind Siliguri** — Indian Type Foundry / Google Fonts (`SIL OFL 1.1`). Default UI body and clean tabular `.docx` font (`Regular` + `Bold`).
+- **Kalpurush** — Tanbin Islam Siyam / OmicronLab (`SIL OFL 1.1` with Reserved Font Name). Classic official Bangladeshi letterform (`Kalpurush-Regular.ttf`).
+- **Noto Sans Bengali** — Google Fonts (`SIL OFL 1.1`). Contemporary multi-script Bengali sans (`Regular` + `Bold`).
+- **Noto Serif Bengali** — Google Fonts (`SIL OFL 1.1`). Book & long-form editorial serif (`Regular` + `Bold`). Also used in committed test fixtures.
+- **Tiro Bangla** — John Hudson / Google Fonts (`SIL OFL 1.1`). Editorial serif for literature and print headers.
+- **Anek Bangla** — Ek Type / Google Fonts (`SIL OFL 1.1`). Modern geometric sans (`Regular` + `Bold`).
+- **Mina** — Suman Bhandary & Cyreal / Google Fonts (`SIL OFL 1.1`). Clean open letterforms (`Regular` + `Bold`).
+- **Baloo Da 2** — Ek Type / Google Fonts (`SIL OFL 1.1`). Rounded display & notice header face (`Regular` + `Bold`).
 
 ### OCR
 

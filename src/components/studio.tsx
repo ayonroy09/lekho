@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, FileDown, Loader2 } from "lucide-react";
+import type { BengaliFontId } from "@/lib/conversion/fonts";
 import { ConvertPanel } from "@/components/convert-panel";
 import { BeforeConvert } from "@/components/before-convert";
 import { ProofSheet } from "@/components/proof-sheet";
@@ -15,6 +16,7 @@ import { ExportBar } from "@/components/export-bar";
 
 export function Studio({ id }: { id: string }) {
   const [job, setJob] = useState<JobRecord | null | undefined>(undefined);
+  const [font, setFont] = useState<BengaliFontId>("hind-siliguri");
 
   useEffect(() => {
     let cancelled = false;
@@ -100,6 +102,8 @@ export function Studio({ id }: { id: string }) {
         <div className="studio__side">
           <ConvertPanel
             job={job}
+            font={font}
+            onFontChange={setFont}
             onDone={async (next) => {
               const fresh = await getJob(next.id);
               setJob(fresh ?? next);
@@ -119,7 +123,14 @@ export function Studio({ id }: { id: string }) {
         <div className="studio__main">
           {job.status === "ready" && job.pages.length > 0 && fileUrl ? (
             <>
-              <ProofSheet document={job} pages={job.pages} fileUrl={fileUrl} onDownload={() => downloadDocx(job)} />
+              <ProofSheet
+                document={job}
+                pages={job.pages}
+                fileUrl={fileUrl}
+                onDownload={() => downloadDocx(job)}
+                font={font}
+                onFontChange={setFont}
+              />
               <ExportBar
                 filename={job.filename}
                 pages={job.pages.map((page) => ({ pageNumber: page.pageNumber, text: page.text }))}
