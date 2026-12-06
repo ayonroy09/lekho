@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ArrowUpRight, Menu, X } from "lucide-react";
 import { Logo } from "./logo";
+import { ThemeToggle } from "./theme-toggle";
 
 const LINKS = [
   { href: "/", label: "ওয়ার্কবেঞ্চ", exact: true },
@@ -47,6 +48,7 @@ export function SiteHeader() {
         </nav>
 
         <div className="header-actions">
+          <ThemeToggle />
           <a
             className="header-note"
             href="https://github.com/ayonroy09/lekho"
@@ -60,16 +62,19 @@ export function SiteHeader() {
           </Link>
         </div>
 
-        <button
-          type="button"
-          className="nav-toggle"
-          aria-expanded={open}
-          aria-controls="site-menu"
-          aria-label={open ? "মেনু বন্ধ করুন" : "মেনু খুলুন"}
-          onClick={() => setOpen((value) => !value)}
-        >
-          {open ? <X size={22} aria-hidden="true" /> : <Menu size={22} aria-hidden="true" />}
-        </button>
+        <div className="header-mobile-controls">
+          <ThemeToggle compact />
+          <button
+            type="button"
+            className="nav-toggle"
+            aria-expanded={open}
+            aria-controls="site-menu"
+            aria-label={open ? "মেনু বন্ধ করুন" : "মেনু খুলুন"}
+            onClick={() => setOpen((value) => !value)}
+          >
+            {open ? <X size={22} aria-hidden="true" /> : <Menu size={22} aria-hidden="true" />}
+          </button>
+        </div>
       </div>
 
       {open && (

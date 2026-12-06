@@ -89,13 +89,15 @@ export async function convertPdf(
   options: ConvertOptions,
 ): Promise<ConversionResult> {
   if (bytes.byteLength === 0) throw new ConversionError("EMPTY_FILE", "The file is empty.");
+  // Copy bytes once up front so pdf.js worker transfers cannot detach the caller buffer mid-pipeline.
+  const safeBytes = Uint8Array.from(bytes);
 
   const progress = options.onProgress ?? (() => {});
   const extractStarted = Date.now();
   let extracted: ExtractedDocument;
   try {
     progress("PDF পড়া হচ্ছে", 0.05);
-    extracted = await extractPdf(bytes, options.source);
+    extracted = await extractPdf(Uint8Array.from(safeBytes), options.source);
   } catch (error) {
     console.error("PDF extraction failed", error);
     throw new ConversionError("UNREADABLE", "This PDF could not be read. It may be encrypted or damaged.");
@@ -112,7 +114,7 @@ export async function convertPdf(
           .map((page) => [page.number, page.copyable!]),
       );
       const results = await ocrPages(
-        bytes,
+        Uint8Array.from(safeBytes),
         scanned.map((page) => page.number),
         {
           onProgress: (message, ratio) => progress(message, ratio === undefined ? undefined : 0.1 + ratio * 0.6),
@@ -174,7 +176,7 @@ export async function convertPdf(
     progress("মূল পাতাগুলোর ছবি তৈরি হচ্ছে", 0.75);
     try {
       const { renderPageImages } = await import("./render");
-      pageImages = await renderPageImages(bytes);
+      pageImages = await renderPageImages(Uint8Array.from(safeBytes));
     } catch (error) {
       console.error("Page rendering failed", error);
       extracted = { ...extracted, warnings: [...extracted.warnings, "মূল পাতার ছবি তৈরি করা যায়নি।"] };
@@ -185,7 +187,7 @@ export async function convertPdf(
   let figuresByPage: Array<PageFigure[] | undefined> | undefined;
   try {
     const { extractFigures } = await import("./figures");
-    const found = await extractFigures(bytes, extracted.pages.map((page) => page.number));
+    const found = await extractFigures(Uint8Array.from(safeBytes), extracted.pages.map((page) => page.number));
     if (found.size > 0) {
       figuresByPage = extracted.pages.map((page) => found.get(page.number));
     }

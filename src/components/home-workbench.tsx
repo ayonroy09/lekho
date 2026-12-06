@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   ArrowUpRight,
@@ -34,13 +34,29 @@ const TABS: Array<{ id: WorkbenchTab; label: string; hint: string; icon: typeof 
 const SAMPLE_PROOF_TEXT =
   "সরকারী অফিসের সব কাজগুলা সঠিক সময়ে শেষ করা উচিৎ। আপনি কেমন আছেন ?";
 
+const ROMAN_PRESETS = [
+  { label: "পরিচিতি", value: "ami bangla likhi, amar desh bangladesh" },
+  { label: "যুক্তাক্ষর", value: "kkhoma shikkha onnoshondhan bangla sahitto proshashon" },
+  { label: "দাপ্তরিক", value: "gonoprojatontri bangladesh sorkar, mahakhali dhaka" },
+];
+
 export function HomeWorkbench() {
   const [tab, setTab] = useState<WorkbenchTab>("typing");
-  const [roman, setRoman] = useState("ami bangla likhi, amar desh bangladesh");
+  const [roman, setRoman] = useState(ROMAN_PRESETS[0].value);
   const [scheme, setScheme] = useState<"avro" | "itrans">("avro");
   const [font, setFont] = useState<BengaliFontId>("kalpurush");
+  const [fontSize, setFontSize] = useState(23);
   const [showAllFonts, setShowAllFonts] = useState(true);
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    const onSwitchTab = (event: Event) => {
+      const detail = (event as CustomEvent<WorkbenchTab>).detail;
+      if (detail) setTab(detail);
+    };
+    window.addEventListener("lekho:workbench-tab", onSwitchTab);
+    return () => window.removeEventListener("lekho:workbench-tab", onSwitchTab);
+  }, []);
 
   const bengali = scheme === "avro" ? transliterate(roman) : transliterateItrans(roman);
   const fontSpec = getBengaliFont(font);
@@ -128,6 +144,31 @@ export function HomeWorkbench() {
                   placeholder="ami bangla likhi — এখানে ইংরেজি অক্ষরে লিখুন"
                 />
 
+                <div className="wb-presets" aria-label="নমুনা বাক্য বেছে নিন">
+                  <span className="tools__hint" style={{ margin: 0 }}>নমুনা:</span>
+                  {ROMAN_PRESETS.map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      className={`wb-preset-btn${roman === preset.value ? " is-active" : ""}`}
+                      onClick={() => setRoman(preset.value)}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                  <label className="wb-size-ctrl" htmlFor="home-font-size">
+                    <span>আকার {fontSize}px</span>
+                    <input
+                      id="home-font-size"
+                      type="range"
+                      min={17}
+                      max={34}
+                      value={fontSize}
+                      onChange={(event) => setFontSize(Number(event.target.value))}
+                    />
+                  </label>
+                </div>
+
                 <div className="wb-output-box">
                   <div className="wb-row-head">
                     <span className="tools__hint" style={{ margin: 0 }}>
@@ -141,7 +182,7 @@ export function HomeWorkbench() {
                   <output
                     aria-live="polite"
                     className="wb-output-text"
-                    style={{ fontFamily: fontSpec.cssFamily }}
+                    style={{ fontFamily: fontSpec.cssFamily, fontSize: `${fontSize}px` }}
                   >
                     {bengali || "…"}
                   </output>

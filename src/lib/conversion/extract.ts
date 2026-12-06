@@ -1,4 +1,5 @@
 import type { PageQuality, TextSource } from "@/lib/types";
+import { ENGLISH_WORDS } from "./data/english-words";
 import { analyzeText, convertMixedBijoy, normalizeUnicodeText } from "./text";
 import { scoreBengali } from "./bengali";
 import { classifyScript, hasBengaliUnicode, isAnsiFont, isLatinFont, isUnicodeBengaliFont } from "./classify";
@@ -38,7 +39,7 @@ export type CopyableHint = {
   x1: number;
   y: number;
   size: number;
-  kind: "url" | "email" | "acronym" | "unicode" | "band";
+  kind: "url" | "email" | "acronym" | "unicode" | "english" | "band";
 };
 
 export type ExtractedPage = {
@@ -63,6 +64,15 @@ export type ExtractedPage = {
 
 const VALID_HINT_EMAIL = /^[a-z0-9](?:[a-z0-9._%+-]*[a-z0-9])?@[a-z0-9]{2,}(?:-[a-z0-9]+)*(?:\.[a-z0-9]{2,})*\.(?:gov\.bd|com\.bd|org\.bd|edu\.bd|net\.bd|gov|com|org|edu|net|bd|io)$/i;
 const VALID_HINT_URL = /^(?:https?:\/\/)?www\.[a-z0-9]{2,}(?:-[a-z0-9]+)*(?:\.[a-z0-9]{2,})*\.(?:gov\.bd|com\.bd|org\.bd|edu\.bd|net\.bd|gov|com|org|edu|net|bd|io)$/i;
+const ENGLISH_DICT = new Set(ENGLISH_WORDS.split(/\s+/).filter((word) => word.length >= 2));
+
+function isTrustedEnglishToken(token: string): boolean {
+  if (!/^[A-Za-z]{3,24}$/.test(token)) return false;
+  const lower = token.toLowerCase();
+  if (ENGLISH_DICT.has(lower)) return true;
+  if (/^[A-Z]{2,8}$/.test(token) && !/^[ILVXC]+$/.test(token)) return true;
+  return false;
+}
 
 /**
  * Extracts trustworthy copyable fragments and row-band coordinates from an embedded PDF text
@@ -87,11 +97,43 @@ export function extractCopyableHints(lines: TextLine[]): CopyableHint[] {
       push({ text: trimmed, x0: line.x0, x1: line.x1, y: line.y, size: line.size, kind: "unicode" });
     }
 
+    // Extract multi-word valid English phrases and high-confidence English words from clean ASCII spans.
+    let phrase: { words: string[]; x0: number; x1: number; size: number } | null = null;
+    const flushPhrase = () => {
+      if (!phrase) return;
+      if (phrase.words.length >= 2) {
+        push({
+          text: phrase.words.join(" "),
+          x0: phrase.x0,
+          x1: phrase.x1,
+          y: line.y,
+          size: phrase.size,
+          kind: "english",
+        });
+      }
+      phrase = null;
+    };
+
     for (const span of line.spans) {
+      const spanBn = (span.text.match(/[\u0980-\u09FF]/g) ?? []).length;
+      if (spanBn >= 4 && !scoreBengali(span.text).garbled && bnCount < 3) {
+        push({
+          text: span.text.trim(),
+          x0: span.x,
+          x1: span.x + Math.max(span.width, span.text.length * span.size * 0.5),
+          y: span.y,
+          size: span.size,
+          kind: "unicode",
+        });
+      }
       for (const rawToken of span.text.split(/\s+/)) {
         const token = rawToken.replace(/^[([{'"‘“]+|[)\]}'",;:.!?’”]+$/g, "");
-        if (!token) continue;
+        if (!token) {
+          flushPhrase();
+          continue;
+        }
         if (VALID_HINT_EMAIL.test(token)) {
+          flushPhrase();
           push({
             text: token.toLowerCase(),
             x0: span.x,
@@ -101,6 +143,7 @@ export function extractCopyableHints(lines: TextLine[]): CopyableHint[] {
             kind: "email",
           });
         } else if (VALID_HINT_URL.test(token)) {
+          flushPhrase();
           push({
             text: token.toLowerCase(),
             x0: span.x,
@@ -110,6 +153,7 @@ export function extractCopyableHints(lines: TextLine[]): CopyableHint[] {
             kind: "url",
           });
         } else if (/^www\.[a-z0-9.-]{4,}$/i.test(token)) {
+          flushPhrase();
           push({
             text: token.toLowerCase(),
             x0: span.x,
@@ -119,6 +163,7 @@ export function extractCopyableHints(lines: TextLine[]): CopyableHint[] {
             kind: "band",
           });
         } else if (/^[A-Z]{2,8}$/.test(token) && !/^[ILVXC]+$/.test(token) && rawToken.replace(/[()[\]]/g, "") === token) {
+          if (rawToken !== token) flushPhrase();
           push({
             text: token,
             x0: span.x,
@@ -127,9 +172,31 @@ export function extractCopyableHints(lines: TextLine[]): CopyableHint[] {
             size: span.size,
             kind: "acronym",
           });
+          if (rawToken !== token) {
+            flushPhrase();
+          } else if (phrase) {
+            phrase.words.push(token);
+            phrase.x1 = span.x + Math.max(span.width, token.length * span.size * 0.55);
+          } else {
+            phrase = { words: [token], x0: span.x, x1: span.x + Math.max(span.width, token.length * span.size * 0.55), size: span.size };
+          }
+        } else if (rawToken === token && isTrustedEnglishToken(token)) {
+          const spanEnd = span.x + Math.max(span.width, token.length * span.size * 0.5);
+          if (phrase) {
+            phrase.words.push(token);
+            phrase.x1 = spanEnd;
+          } else {
+            phrase = { words: [token], x0: span.x, x1: spanEnd, size: span.size };
+          }
+          if (token.length >= 5 && ENGLISH_DICT.has(token.toLowerCase())) {
+            push({ text: token, x0: span.x, x1: spanEnd, y: line.y, size: span.size, kind: "english" });
+          }
+        } else {
+          flushPhrase();
         }
       }
     }
+    flushPhrase();
 
     if (trimmed.length >= 4 && /[\p{L}\p{N}]/u.test(trimmed)) {
       push({ text: trimmed, x0: line.x0, x1: line.x1, y: line.y, size: line.size, kind: "band" });
@@ -383,13 +450,33 @@ export async function extractPdf(
     const analyzed = analyzeText(rawText);
     const repair = legacy;
 
+    let repairedMixedLine = false;
     const cleaned = lines
       .map((line) => {
-        const text = convertSpansToText(line.spans, legacy, repair);
-        const cells = splitCells(line.spans, line.size, legacy).map((cell) => ({
+        const lineNeedsRepair =
+          !repair &&
+          sourceMode !== "unicode" &&
+          line.spans.some(
+            (span) => !isKeepAsIsSpan(span) && (looksLegacy(span.text) || (span.font ? isAnsiFont(span.font) : false)),
+          );
+        let text = convertSpansToText(line.spans, legacy, repair);
+        let cellLegacy = legacy;
+        let cellRepair = repair;
+        if (lineNeedsRepair) {
+          const candidate = convertSpansToText(line.spans, true, true);
+          const candBn = (candidate.match(/[\u0980-\u09FF]/g) ?? []).length;
+          const baseBn = (text.match(/[\u0980-\u09FF]/g) ?? []).length;
+          if (candBn > baseBn + 2 && !scoreBengali(candidate).garbled) {
+            text = candidate;
+            cellLegacy = true;
+            cellRepair = true;
+            repairedMixedLine = true;
+          }
+        }
+        const cells = splitCells(line.spans, line.size, cellLegacy).map((cell) => ({
           x0: cell.x0,
           x1: cell.x1,
-          text: convertSpansToText(cell.spans, legacy, repair),
+          text: convertSpansToText(cell.spans, cellLegacy, cellRepair),
         }));
         return { ...line, text, cells };
       })
@@ -435,6 +522,7 @@ export async function extractPdf(
     if (analyzed.source === "empty") {
       warnings.push(`Page ${pageNumber} has no text layer; OCR is needed.`);
     }
+    const pageRepaired = repair || repairedMixedLine;
 
     pages.push({
       number: pageNumber,
@@ -442,9 +530,13 @@ export async function extractPdf(
       height,
       lines: garbled ? [] : finalLines,
       text: garbled ? "" : text,
-      source: sourceMode === "unicode" ? "unicode" : repair ? "bijoy" : analyzed.source,
-      quality: garbled ? "garbled" : text.length === 0 ? "empty" : repair ? "repaired" : analyzed.quality,
-      note: garbled ? "লেখার স্তরটি অর্থহীন গ্লিফ — পাতাটি OCR দিয়ে আবার পড়া হবে" : repair ? "SutonnyMJ/ANSI গ্লিফ ইউনিকোডে মেরামত করা হয়েছে" : analyzed.note,
+      source: sourceMode === "unicode" ? "unicode" : pageRepaired ? "bijoy" : analyzed.source,
+      quality: garbled ? "garbled" : text.length === 0 ? "empty" : pageRepaired ? "repaired" : analyzed.quality,
+      note: garbled
+        ? "লেখার স্তরটি অর্থহীন গ্লিফ — পাতাটি OCR দিয়ে আবার পড়া হবে"
+        : pageRepaired
+          ? "SutonnyMJ/ANSI গ্লিফ ইউনিকোডে মেরামত করা হয়েছে"
+          : analyzed.note,
       chars: garbled ? 0 : text.length,
       words: garbled ? 0 : words,
       left,

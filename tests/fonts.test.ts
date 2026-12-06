@@ -1,10 +1,11 @@
 import JSZip from "jszip";
 import { describe, expect, it } from "vitest";
 import { buildDocx } from "@/lib/conversion/docx";
-import type { ExtractedPage } from "@/lib/conversion/extract";
+import { extractCopyableHints, type ExtractedPage, type TextLine } from "@/lib/conversion/extract";
 import { BENGALI_FONTS, getBengaliFont, loadBengaliFonts } from "@/lib/conversion/fonts";
 import { buildBlocks, type Block } from "@/lib/conversion/layout";
 import { repairOcrText } from "@/lib/conversion/ocr-repair";
+import { normalizeUnicodeText, stripLeaders } from "@/lib/conversion/text";
 
 function dummyPage(linesText: string[]): ExtractedPage {
   const lines = linesText.map((text, index) => ({
@@ -116,5 +117,58 @@ describe("post-OCR repair & layout deduplication regressions", () => {
     expect(texts.filter((t) => t.includes("মহাখালী"))).toEqual(["মহাখালী, ঢাকা-১২১২"]);
     expect(texts).toContain("www.dgnm.gov.bd");
     expect(texts.filter((t) => t.includes("১৫/১১/২০২৬"))).toHaveLength(1);
+  });
+
+  it("strips hyphenated repeated-letter leaders, digit-dash tails, and orphan list smudges while fixing office typos", () => {
+    expect(stripLeaders("২৩. কো-অর্ডিনেটর, নার্সিং সুপারভাইজার, e-eeeeeeeeeecceeeceeeeeeeeeeeeeceeeeneeeeeeneeee")).toBe(
+      "২৩. কো-অর্ডিনেটর, নার্সিং সুপারভাইজার",
+    );
+    expect(stripLeaders("২১. জেলা পাবলিক হেলথ নার্স, সিভিল সার্জন অফিস, ১১১১২ ০--০")).toBe(
+      "২১. জেলা পাবলিক হেলথ নার্স, সিভিল সার্জন অফিস,",
+    );
+    expect(stripLeaders("২৬. অফিস কপি। রি")).toBe("২৬. অফিস কপি।");
+    expect(stripLeaders("মহাখালী, ঢাকা-১২১২")).toBe("মহাখালী, ঢাকা-১২১২");
+
+    const repaired = repairOcrText("১৭. উপপরিচালক (পিএমআইএসা), নার্সিং ও মিডওয়াইফারি অধিপ্টর, ঢাকা (পতটি);");
+    expect(repaired).toContain("(পিএমআইএস)");
+    expect(repaired).toContain("অধিদপ্তর");
+    expect(repaired).toContain("(পত্রটি)");
+    expect(repairOcrText("চু)93-এর সঙ্গে")).toBe("PDS-এর সঙ্গে");
+    expect(repairOcrText("নিরীক্ষা ও হিসাবরক্ষণ কর্মকর্তা, বিভাগীয় হিসাব নিয়ন্ত্রকের কার্যালয়")).toContain("নিয়ন্ত্রকের");
+    expect(repairOcrText("নার্সিং মিডওয়াইফারি অধিদপ্তর")).toBe("নার্সিং ও মিডওয়াইফারি অধিদপ্তর");
+    expect(stripLeaders("১১. সিভিল সার্জন, ---১--০এ৩এ তত তত তততপতপতপ teen eee ne তততএ তত")).toBe("১১. সিভিল সার্জন");
+    expect(stripLeaders("অফিস কপি। De ১")).toBe("অফিস কপি।");
+    expect(repairOcrText("৯. চীফ একাউন্টস\nso, নিরীক্ষা ও হিসাবরক্ষণ কর্মকর্তা, বিভাগীয় হিসাব নিয়ন্তকের কার্যালয়, ১ ২ বিভাগ\nসিভিল সার্জন\n১২. তত্ত্বাবধায়ক")).toBe(
+      "৯. চীফ একাউন্টস\n১০. নিরীক্ষা ও হিসাবরক্ষণ কর্মকর্তা, বিভাগীয় হিসাব নিয়ন্ত্রকের কার্যালয়, ১ ২ বিভাগ\n১১. সিভিল সার্জন\n১২. তত্ত্বাবধায়ক",
+    );
+    expect(stripLeaders("নিরীক্ষা ও হিসাবরক্ষণ কর্মকর্তা, বিভাগীয় হিসাব নিয়ন্ত্রকের কার্যালয়, ১ ২ বিভাগ")).toBe(
+      "নিরীক্ষা ও হিসাবরক্ষণ কর্মকর্তা, বিভাগীয় হিসাব নিয়ন্ত্রকের কার্যালয়, বিভাগ",
+    );
+    expect(repairOcrText("৪৫.০৩,.০০০০.০০৬.৯৯.০০২.২৬-৮৮")).toBe("৪৫.০৩.০০০০.০০৬.৯৯.০০২.২৬-৮৮");
+    expect(normalizeUnicodeText("\u0995\u09C7\u09BE\u09A5\u09BE\u09DF")).toBe("কোথায়");
+  });
+
+  it("extracts multi-word copyable English phrases from hybrid PDF spans", () => {
+    const line: TextLine = {
+      spans: [
+        { text: "Personal", x: 100, width: 42, y: 665, size: 11, bold: false },
+        { text: "Data", x: 146, width: 24, y: 665, size: 11, bold: false },
+        { text: "Sheet", x: 174, width: 28, y: 665, size: 11, bold: false },
+        { text: "(PDS)", x: 205, width: 25, y: 665, size: 11, bold: false },
+        { text: "system", x: 250, width: 32, y: 665, size: 11, bold: false },
+      ],
+      cells: [{ text: "Personal Data Sheet (PDS) system", x0: 100, x1: 282 }],
+      text: "Personal Data Sheet (PDS) system",
+      x0: 100,
+      x1: 282,
+      y: 665,
+      size: 11,
+      bold: false,
+      align: "left",
+    };
+    const hints = extractCopyableHints([line]);
+    expect(hints.some((h) => h.kind === "english" && h.text === "Personal Data Sheet")).toBe(true);
+    expect(hints.some((h) => h.kind === "english" && h.text === "system")).toBe(true);
+    expect(hints.some((h) => h.kind === "acronym" && h.text === "PDS")).toBe(true);
   });
 });

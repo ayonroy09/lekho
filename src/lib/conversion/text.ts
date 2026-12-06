@@ -90,14 +90,17 @@ export function stripLeaders(raw: string): string {
     .replace(/\s+([।,;:])/g, "$1")
     .replace(/[ \t]{2,}/g, " ")
     .trim()
-    // A dotted leader that OCR reads as repeated identical digits (e.g. 00000, 22222) or 2+ digits with multiple dashes.
+    // A dotted leader that OCR reads as repeated identical digits (e.g. 00000, 22222) or 2+ digits with multiple dashes,
+    // or a 4+ digit crumb followed by a short digit-dash tail ("সিভিল সার্জন অফিস, ১১১১২ ০--০").
     .replace(/[,:;\s–—-]*([০-৯0-9])\1{4,}[০-৯0-9\u0980-\u09FFa-z\s,;:.–—_\[\]()-]*$/u, "")
     .replace(/[,:;\s–—-]*[০-৯0-9]{2,}\s*[-\u2013\u2014:;,.]{2,}[০-৯0-9:;,.\s–—_\[\]()-]*$/u, "")
+    .replace(/(?<=[\u0980-\u09FF][,\s]+)[০-৯0-9]{4,}\s+[০-৯0-9]{1,2}\s*[-\u2013\u2014]{1,3}\s*[০-৯0-9]{1,2}[০-৯0-9\s,;:.–—_\[\]()-]*$/u, "")
     // Fill-in blanks in a sentence or at end of line often OCR as zero-dash sequences ("০--০-২ ২২") or trailing "--১:".
     .replace(/(?:\s+|^)[০-৯0-9]{1,2}\s*[-\u2013\u2014]{1,3}\s*[০-৯0-9]{1,2}(?:[-\u2013\u2014.\s]+[০-৯0-9]{1,3}){1,3}(?=\s|$)/gu, " ")
     .replace(/(?<=\S)[,\s]*[-\u2013\u2014]{2,}[০-৯0-9]{1,3}[:;.]?$/u, "")
-    // 3x uniform-block reads can emit a long run of hyphens/dots or 8+ leader digits after punctuation ("-০০০১১০১০১৩৩০৩০৩১০১").
+    // 3x uniform-block reads can emit a long run of hyphens/dots, mixed short digits-and-এ/ত ("---১--০এ৩এ তত তত..."), or 8+ leader digits after punctuation.
     .replace(/(?<=\S)[,\s]*[-–—]{1,4}[০-৯0-9]{7,}[০-৯0-9\u0980-\u09FFa-z\s,;:.–—_\[\]()-]*$/u, "")
+    .replace(/(?<=\S)[,\s]*[-–—]{2,}[০-৯0-9\u0980-\u09FF\-–—]{1,8}\s+(?:[তএশখ]+\s*){2,}[০-৯0-9\u0980-\u09FFa-z\s,;:.–—_\[\]()-]*$/u, "")
     .replace(/(?<=\S)\s+(?:[০-৯0-9]\s*){8,}[\u0980-\u09FF0-9০-৯\s,;:.–—_\[\]()-]*$/u, "")
     .replace(/(?<=\S)[,\s]*[-–—]{3,}[০-৯0-9a-z\u0980-\u09FF\s,;:.–—_\[\]()-]{1,32}$/u, "")
     // Long repeated leader character runs (4+ of ত/এ/শ/খ) optionally preceded by hyphens/digits, without eating real words.
@@ -113,11 +116,14 @@ export function stripLeaders(raw: string): string {
     .replace(/,\s*(?:(?:([০-৯])\1{4,}|[০-৯]{1,4}[\u0980-\u09FF০-৯]{1,3})\s*)+$/u, (tail) =>
       /[\u0980-\u09FF]/.test(tail.replace(/[০-৯]/g, "")) ? "," : tail,
     )
-    // Lowercase Latin/short-Bangla leader noise ("eee", "eeeeeeeee eens", "eee een cence...") trailing a Bengali line.
+    // Lowercase Latin/short-Bangla leader noise ("eee", "e-eeeee...", "eeeeeeeee eens") trailing a Bengali line.
     .replace(
-      /(?<=[\u0980-\u09FF0-9০-৯][\u0980-\u09FF0-9০-৯\s,;:\-–—।]{12,})[,\s]+(?:[a-z]*([a-z])\1{2,}[a-z]*(?:\s+[a-z\u0980-\u09FF০-৯]{1,28}){0,8}|(?:[a-z]{1,28}\s+){2,}[a-z]{1,28}(?:\s+[\u0980-\u09FF০-৯]{1,3}){0,3})[:;\s.,]*$/u,
+      /(?<=[\u0980-\u09FF0-9০-৯][\u0980-\u09FF0-9০-৯\s,;:\-–—।]{12,})[,\s]+(?:(?:[a-z]{1,4}-)*[a-z]*([a-z])\1{2,}[a-z-]*(?:\s+[a-z\u0980-\u09FF০-৯-]{1,28}){0,8}|(?:[a-z]{1,28}\s+){2,}[a-z]{1,28}(?:\s+[\u0980-\u09FF০-৯]{1,3}){0,3})[:;\s.,]*$/u,
       "",
     )
+    // Orphaned short smudge after sentence terminator on a numbered or Bengali entry ("২৬. অফিস কপি। রি" or "অফিস কপি। De ১").
+    .replace(/^((?:[০-৯0-9]{1,3}[।.)]\s*|[\u0980-\u09FF]{3,}\s+).*?[।৷;])\s+(?:[\u0980-\u09FF]{1,2}|[A-Za-z]{1,4}\s+[০-৯0-9]{1,2}|[A-Za-z]{1,3})\s*$/u, "$1")
+    .replace(/,\s+(?:[০-৯0-9]\s+){1,4}(?=[\u0980-\u09FF]{3,}[,;।৷]?\s*$)/gu, ", ")
     .replace(/(?<=[\u0980-\u09FF][\u0980-\u09FF\s,;:\-–—।]{12,})[,\s]+(?:[\u0980-\u09FF]{1,3}\s+){2,}[০-৯0-9]{2,5}$/u, "")
     .replace(/(?<=[\u0980-\u09FF][\u0980-\u09FF\s,;:\-–—।]{12,})[,\s]+[০-৯]{1,3}(?:\s+[a-z]{2,8})?[:;]?$/u, "")
     .replace(/^(\s*[০-৯0-9]{1,2}\s*[.)])\s*[.,;:।]+\s*/u, "$1 ")
@@ -161,6 +167,11 @@ export function normalizeUnicodeText(raw: string): string {
   return raw
     .replace(/\u00A0/g, " ")
     .replace(/[\u00AD\u200B\uFEFF]/g, "")
+    .replace(/ড\u09BC/g, "ড়")
+    .replace(/ঢ\u09BC/g, "ঢ়")
+    .replace(/য\u09BC/g, "য়")
+    .replace(/\u09C7\u09BE/g, "\u09CB")
+    .replace(/\u09C7\u09D7/g, "\u09CC")
     .replace(/[ \t]+/g, " ")
     .replace(/ +([।,;:!?])/g, "$1")
     .replace(/([।]) +/g, "$1 ")

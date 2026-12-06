@@ -1,9 +1,13 @@
+import { ENGLISH_WORDS } from "./data/english-words";
 import type { CopyableHint, TextLine, TextSpan } from "./extract";
 import { repairOcrText } from "./ocr-repair";
 import { openPdf } from "./pdfjs";
 import { cellText, detectTables, tableCellSpans, toDetectedTable, type DetectedTable, type GrayImage, type GridWord, type TableGrid } from "./rules";
 import { normalizeUnicodeText, stripLeaders } from "./text";
 import type { PSM } from "tesseract.js";
+
+const ENGLISH_DICT = new Set(ENGLISH_WORDS.split(/\s+/).filter((word) => word.length >= 2));
+const KNOWN_GOV_ACRONYMS = new Set(["PMIS", "PDS", "PDF", "NID", "DGNM", "DGHS", "GPS", "SMS", "URL", "ICT", "HR", "PR", "IT", "PC"]);
 
 export type Progress = (message: string, ratio?: number) => void;
 
@@ -49,10 +53,10 @@ export function ocrAssetPath(dir: "tessdata" | "tesseract"): string {
 
 type Worker = Awaited<ReturnType<typeof import("tesseract.js").createWorker>>;
 
-async function createOcrWorker(): Promise<Worker> {
+async function createOcrWorker(langs: string[] = ["ben", "eng"]): Promise<Worker> {
   const { createWorker } = await import("tesseract.js");
   const core = ocrAssetPath("tesseract");
-  return createWorker(["ben", "eng"], 1, {
+  return createWorker(langs, 1, {
     langPath: ocrAssetPath("tessdata"),
     workerPath: `${core}/worker.min.js`,
     corePath: core,
@@ -368,6 +372,13 @@ export async function ocrPages(
   const pdf = await openPdf(bytes);
   progress("OCR ইঞ্জিন প্রস্তুত হচ্ছে", 0.02);
   const worker = await createOcrWorker();
+  let benWorkerPromise: Promise<Worker> | null = null;
+  const getBenWorker = () => {
+    if (!benWorkerPromise) {
+      benWorkerPromise = createOcrWorker(["ben"]);
+    }
+    return benWorkerPromise;
+  };
 
   const results: OcrPageResult[] = [];
   const scale = SCAN_SCALE;
@@ -426,7 +437,11 @@ export async function ocrPages(
           const missed = readings
             .filter((_, other) => other !== bestIndex)
             .flatMap((reading) => reading.lines)
-            .filter((line) => !isSootNoise(line.text));
+            .filter(
+              (line) =>
+                !isSootNoise(line.text) &&
+                (bengaliLetters(line.text) >= 4 || EMAIL_ADDRESS.test(line.text) || /www\.|https?:/i.test(line.text)),
+            );
           if (missed.length > 0) {
             const lines = mergeLines(best.lines, missed);
             if (lines.length !== best.lines.length) {
@@ -446,6 +461,7 @@ export async function ocrPages(
               masked.height = 0;
             }
             const lines = preferMaskedLines(best.lines, toLines(reread.data, enhanced.height, enhanced.width, scale));
+            raws.push(reread.data);
             if (lines !== best.lines) {
               best = { ...best, lines };
             }
@@ -462,9 +478,10 @@ export async function ocrPages(
             }
           }
 
+          const bands = findGapBands(best.lines, pageHeight);
           const recovered: TextLine[] = [];
-          for (const band of findGapBands(best.lines, pageHeight)) {
-            const read = await readGapBand(canvas, band, worker, scale);
+          for (const band of bands) {
+            const read = await readGapBand(canvas, band, worker, scale, getBenWorker);
             recovered.push(...holeLines(band, read));
           }
           if (recovered.length > 0) {
@@ -476,7 +493,7 @@ export async function ocrPages(
           }
 
           if (hints.length > 0) {
-            const bandLines = await readMissedHintBands(canvas, best.lines, hints, worker, scale);
+            const bandLines = await readMissedHintBands(canvas, best.lines, hints, worker, scale, grids);
             if (bandLines.length > 0) {
               best = {
                 ...best,
@@ -511,10 +528,10 @@ export async function ocrPages(
           }
 
           // Collapse any multi-pass duplicate lines (including adjacent entries whose numbers drifted by 1)
-          // before running document-level list renumbering.
+          // before running word-level pure-Bengali repair and document-level list renumbering.
           const deduped: TextLine[] = [];
           for (const line of best.lines) {
-            const normalizedText = normalizeUnicodeText(line.text).replace(/\n+/g, " ");
+            const normalizedText = stripLeaders(normalizeUnicodeText(line.text).replace(/\n+/g, " "));
             const body = lineBody(normalizedText);
             const bodyLetters = body.replace(/[^\u0980-\u09FF]/g, "");
             const num = entryNumber(normalizedText);
@@ -533,7 +550,8 @@ export async function ocrPages(
               if (yDiff <= Math.max(24, Math.max(prev.size || 10, line.size || 10) * 2.2)) {
                 const prevAll = prev.text.replace(/[^\u0980-\u09FF]/g, "");
                 const currAll = normalizedText.replace(/[^\u0980-\u09FF]/g, "");
-                return prevAll.length >= 12 && prevAll === currAll;
+                if (prevAll.length >= 12 && prevAll === currAll) return true;
+                if (num === null && bodyLetters.length >= 6 && bodyLetters === prevBodyLetters) return true;
               }
               return false;
             });
@@ -543,15 +561,40 @@ export async function ocrPages(
               deduped.push({ ...line, text: normalizedText });
             }
           }
-          const texts = deduped.map((line) => line.text);
+          const rawWords = raws.flatMap(toWords);
+          const pageBengaliCount = deduped.filter((l) => bengaliLetters(l.text) >= 4).length;
+          const wordFixed = await repairSuspiciousWords(canvas, deduped, rawWords, hints, getBenWorker, scale);
+          const texts = wordFixed.map((line) => line.text);
           const numbered = repairOcrText(texts.join("\n")).split("\n");
           if (numbered.length === texts.length) {
-            const updatedLines = deduped
-              .map((line, at) => ({ ...line, text: normalizeUnicodeText(numbered[at]) }))
-              .filter((line) => line.text.length > 0);
+            const updatedLines = wordFixed
+              .map((line, at) => ({ ...line, text: stripLeaders(normalizeUnicodeText(numbered[at])) }))
+              .filter((line) => {
+                if ([...line.text].length < 3 || isSootNoise(line.text)) return false;
+                if (
+                  pageBengaliCount >= 6 &&
+                  bengaliLetters(line.text) <= 2 &&
+                  !/[0-9০-৯A-Za-z@]/.test(line.text)
+                ) {
+                  return false;
+                }
+                if (
+                  pageBengaliCount >= 6 &&
+                  line.y < pageHeight * 0.48 &&
+                  line.text.length <= 22 &&
+                  bengaliLetters(line.text) <= 2 &&
+                  !EMAIL_ADDRESS.test(line.text) &&
+                  !/www\.|https?:/i.test(line.text) &&
+                  !LIST_ENTRY.test(line.text) &&
+                  /[০-৯0-9]{2,}\s+[০-৯0-9]{4,}/.test(line.text)
+                ) {
+                  return false;
+                }
+                return true;
+              });
             best = { ...best, lines: updatedLines };
           } else {
-            best = { ...best, lines: deduped };
+            best = { ...best, lines: wordFixed };
           }
 
           best = { ...best, text: buildOcrText(best.lines, best.tables, pageHeight) };
@@ -568,6 +611,14 @@ export async function ocrPages(
     }
   } finally {
     await worker.terminate();
+    if (benWorkerPromise) {
+      try {
+        const bw = await benWorkerPromise;
+        await bw.terminate();
+      } catch {
+        // Ignore cleanup errors on secondary decoder worker.
+      }
+    }
   }
   return results;
 }
@@ -702,12 +753,12 @@ export function preferMaskedLines(base: TextLine[], masked: TextLine[]): TextLin
   const settled = new Set<string>();
   for (const line of base) {
     const number = entryNumber(line.text);
-    if (number !== null && !looksBroken(line.text) && /[;।.]\s*$/.test(line.text)) settled.add(number);
+    if (number !== null && !looksBroken(line.text) && /[:;।.]\s*$/.test(line.text)) settled.add(number);
   }
   // A clean line whose number the first pass lost still owns its text; a masked copy of it is the
   // same printed entry and must not be pasted onto the fragment beside it.
   const printed = base
-    .filter((line) => !looksBroken(line.text) && /[;।.]\s*$/.test(line.text))
+    .filter((line) => !looksBroken(line.text) && /[:;।.]\s*$/.test(line.text))
     .map((line) => lineBody(line.text));
   const alreadyPrinted = (text: string) => {
     const body = lineBody(text);
@@ -717,7 +768,7 @@ export function preferMaskedLines(base: TextLine[], masked: TextLine[]): TextLin
   // an entry number, so a broken line cannot take the entry printed just above or below it.
   const pairs: { at: number; index: number; gap: number }[] = [];
   out.forEach((line, at) => {
-    const endsClean = /[;।.]\s*$/.test(line.text);
+    const endsClean = /[:;।.]\s*$/.test(line.text);
     if (!looksBroken(line.text) && !(punctuated && !endsClean)) return;
     const number = entryNumber(line.text);
     masked.forEach((reading, index) => {
@@ -727,6 +778,7 @@ export function preferMaskedLines(base: TextLine[], masked: TextLine[]): TextLin
       if (number !== null && reads !== null && reads !== number) return;
       if (reads !== null && settled.has(reads)) return;
       if (alreadyPrinted(reading.text)) return;
+      if (/^[০-৯]{5,}/.test(reading.text) && !/^[০-৯]{5,}/.test(line.text)) return;
       pairs.push({ at, index, gap });
     });
   });
@@ -737,9 +789,9 @@ export function preferMaskedLines(base: TextLine[], masked: TextLine[]): TextLin
     if (done.has(at) || claimed.has(index)) continue;
     const line = base[at];
     const reading = masked[index];
-    const endsClean = /[;।.]\s*$/.test(line.text);
+    const endsClean = /[:;।.]\s*$/.test(line.text);
     const longer = bengaliLetters(reading.text) > bengaliLetters(line.text) + 3;
-    const completed = !endsClean && /[;।.]\s*$/.test(reading.text) && bengaliLetters(reading.text) >= bengaliLetters(line.text) - 2;
+    const completed = !endsClean && /[:;।.]\s*$/.test(reading.text) && bengaliLetters(reading.text) >= bengaliLetters(line.text) - 2;
     // ", খন" — a leader's first dots read as a short stray word after the last comma.
     const junkTail = !endsClean && /,\s*\S{1,3}\s*$/u.test(line.text) && !/,\s*\S{1,3}\s*$/u.test(reading.text);
     if (!longer && !completed && !junkTail) continue;
@@ -1023,6 +1075,23 @@ export function holeLines(band: GapBand, read: TextLine[]): TextLine[] {
       .sort((first, second) => second.y - first.y)
       .map((line, at) => ({ ...renumberEntry(line, expected[at]), size: listSize }));
   }
+  // Single missing entry: if the crop failed to recover an unambiguous entry number, accept the
+  // single clean Bengali line centered inside the hole (guarded against neighbor wrap duplication).
+  if (placed.length === 0 && expected.length === 1) {
+    const cleanInside = inside.filter(
+      (line) =>
+        !isSootNoise(line.text) &&
+        !looksBroken(line.text) &&
+        bengaliLetters(line.text) >= 6 &&
+        !sameBengaliContent(line.text, band.above.text) &&
+        !sameBengaliContent(line.text, band.below.text),
+    );
+    if (cleanInside.length >= 1) {
+      const midY = (band.above.y + band.below.y) / 2;
+      cleanInside.sort((a, b) => Math.abs(a.y - midY) - Math.abs(b.y - midY));
+      return [{ ...renumberEntry(cleanInside[0], expected[0]), size: listSize }];
+    }
+  }
   return placed
     .map((line) => ({ ...line, size: listSize }))
     .sort((first, second) => second.y - first.y);
@@ -1056,8 +1125,10 @@ export function findGapBands(lines: TextLine[], pageHeight: number): GapBand[] {
     const upper = ordered[index - 1];
     const lower = ordered[index];
     const step = upper.y - lower.y;
+    const isListBoundary = LIST_ENTRY.test(upper.text) || LIST_ENTRY.test(lower.text);
     const listGap = missingEntryNumbers(upper.text, lower.text).length > 0 && step > spacing * 1.2;
-    if ((step < spacing * 1.7 && !listGap) || step > pageHeight * 0.3) continue;
+    const tightListGap = isListBoundary && step > spacing * 1.55;
+    if ((step < spacing * 1.7 && !listGap && !tightListGap) || step > pageHeight * 0.3) continue;
     const from = lower.y + (lower.size || 10) * 0.4;
     const to = upper.y - (upper.size || 10) * 0.14;
     if (to - from < spacing * 0.5) continue;
@@ -1101,6 +1172,7 @@ async function readGapBand(
   band: GapBand,
   worker: OcrWorker,
   scale = RENDER_SCALE,
+  getBenWorker?: () => Promise<Worker>,
 ): Promise<TextLine[]> {
   if (canvas.width <= 0 || canvas.height <= 0) return [];
   // A crop cut exactly to the hole leaves Tesseract without ascenders or descenders to work from,
@@ -1139,6 +1211,7 @@ async function readGapBand(
     ).filter(
       (line) =>
         bengaliLetters(line.text) >= 8 &&
+        !looksBroken(line.text) &&
         !sameBengaliContent(lineBody(line.text), lineBody(band.above.text)) &&
         !sameBengaliContent(lineBody(line.text), lineBody(band.below.text)),
     );
@@ -1149,19 +1222,21 @@ async function readGapBand(
       narrowSourceWidth > 0 &&
       (expected.length > 0 || LIST_ENTRY.test(band.above.text) || LIST_ENTRY.test(band.below.text))
     ) {
-      const isoTop = Math.max(0, Math.round(band.top * scale));
-      const isoBottom = Math.min(canvas.height, Math.round((band.top + band.height) * scale));
+      // Give thin isolated crops ~1.5pt breathing room and use up=2 so Tesseract LSTM does not abort
+      // on an oversized/starved strip. Run pure-Bengali decoder as fallback on faint dotted rows.
+      const isoTop = Math.max(0, Math.round((band.top - 1.5) * scale));
+      const isoBottom = Math.min(canvas.height, Math.round((band.top + band.height + 1.5) * scale));
       const isoH = isoBottom - isoTop;
       if (isoH >= 12) {
-        const whitePad = 20;
-        const up = 3;
+        const whitePad = 24;
+        const up = 2;
         const narrow = document.createElement("canvas");
         narrow.width = Math.max(1, Math.round(narrowSourceWidth * up) + whitePad * 2);
         narrow.height = Math.round(isoH * up) + whitePad * 2;
         try {
           const narrowContext = narrow.getContext("2d", { willReadFrequently: true });
           if (narrowContext) {
-            for (const contrast of ["grayscale(1) contrast(1.28)", "grayscale(1) contrast(1.38)"]) {
+            for (const contrast of ["grayscale(1) contrast(1.38)"]) {
               let foundInContrast = false;
               narrowContext.fillStyle = "#ffffff";
               narrowContext.fillRect(0, 0, narrow.width, narrow.height);
@@ -1180,28 +1255,91 @@ async function readGapBand(
                 Math.round(isoH * up),
               );
               narrowContext.filter = "none";
+              // Strip horizontal dotted leader runs directly inside the gap crop so short entries
+              // followed by wide leaders ("১১. সিভিল সার্জন, .........") aren't drowned in dot soot.
+              const nImg = narrowContext.getImageData(0, 0, narrow.width, narrow.height);
+              const nData = nImg.data;
+              const maxDotH = Math.max(4, Math.round(scale * up * 1.5));
+              const minDotRun = Math.round(10 * scale * up);
+              const colTall: number[] = [];
+              for (let x = 0; x < narrow.width; x += 1) {
+                let longest = 0;
+                let cur = 0;
+                for (let y = 0; y < narrow.height; y += 1) {
+                  if (nData[(y * narrow.width + x) * 4] < LEADER_INK) {
+                    cur += 1;
+                    if (cur > longest) longest = cur;
+                  } else {
+                    cur = 0;
+                  }
+                }
+                colTall.push(longest);
+              }
+              let blanked = false;
+              for (let s = 0; s < colTall.length; ) {
+                if (colTall[s] > maxDotH) {
+                  s += 1;
+                  continue;
+                }
+                let e = s;
+                while (e < colTall.length && colTall[e] <= maxDotH) e += 1;
+                let dots = 0;
+                for (let x = s; x < e; x += 1) if (colTall[x] >= 1) dots += 1;
+                let afterInk = false;
+                for (let x = Math.max(0, s - Math.round(8 * scale * up)); x < s; x += 1) if (colTall[x] > maxDotH) afterInk = true;
+                if (e - s >= minDotRun && dots >= 4 && afterInk) {
+                  for (let x = s; x < e; x += 1) {
+                    for (let y = 0; y < narrow.height; y += 1) {
+                      const p = (y * narrow.width + x) * 4;
+                      nData[p] = 255;
+                      nData[p + 1] = 255;
+                      nData[p + 2] = 255;
+                    }
+                  }
+                  blanked = true;
+                }
+                s = e;
+              }
+              if (blanked) narrowContext.putImageData(nImg, 0, 0);
               const isoShiftY = (canvas.height - isoTop - isoH) / scale;
               const effScale = scale * up;
-              for (const mode of ["7", "6"]) {
-                await worker.setParameters({ tessedit_pageseg_mode: mode as PSM, preserve_interword_spaces: "1", user_defined_dpi: "350" });
-                const { data } = await worker.recognize(narrow, {}, { blocks: true });
-                const mapped = toLines(data, narrow.height, narrow.width, effScale)
+              const listSize = Math.max(7, Math.min(band.above.size, band.below.size));
+              const acceptNarrow = (rawData: unknown) =>
+                toLines(rawData, narrow.height, narrow.width, effScale)
                   .map((l) => ({
                     ...l,
+                    size: listSize,
                     x0: l.x0 - whitePad / effScale,
                     x1: l.x1 - whitePad / effScale,
                     y: isoShiftY + l.y - whitePad / effScale,
                   }))
                   .filter(
                     (line) =>
-                      (expected.length > 0 && expected.includes(entryNumber(line.text) ?? "")) ||
-                      LIST_ENTRY.test(line.text) ||
-                      bengaliLetters(line.text) >= 8,
+                      !sameBengaliContent(lineBody(line.text), lineBody(band.above.text)) &&
+                      !sameBengaliContent(lineBody(line.text), lineBody(band.below.text)) &&
+                      ((expected.length > 0 && expected.includes(entryNumber(line.text) ?? "")) ||
+                        LIST_ENTRY.test(line.text) ||
+                        bengaliLetters(line.text) >= 5),
                   );
-                if (mapped.some((line) => /[\u0980-\u09FF]/.test(line.text))) {
+
+              for (const mode of ["6", "7"]) {
+                await worker.setParameters({ tessedit_pageseg_mode: mode as PSM, preserve_interword_spaces: "1", user_defined_dpi: "350" });
+                const { data } = await worker.recognize(narrow, {}, { blocks: true });
+                const mapped = acceptNarrow(data);
+                if (holeLines(band, mapped).some((line) => bengaliLetters(line.text) >= 5 && !looksBroken(line.text))) {
                   reads.push({ mode: Number(mode), lines: mapped });
                   foundInContrast = true;
                   break;
+                }
+              }
+              if (!foundInContrast && getBenWorker) {
+                const bw = await getBenWorker();
+                await bw.setParameters({ tessedit_pageseg_mode: "6" as PSM, preserve_interword_spaces: "1", user_defined_dpi: "350" });
+                const benRead = await bw.recognize(narrow, {}, { blocks: true });
+                const benMapped = acceptNarrow(benRead.data);
+                if (holeLines(band, benMapped).some((line) => bengaliLetters(line.text) >= 5) || benMapped.some((line) => bengaliLetters(line.text) >= 6)) {
+                  reads.push({ mode: 6, lines: benMapped });
+                  foundInContrast = true;
                 }
               }
               if (foundInContrast) break;
@@ -1319,6 +1457,26 @@ export function mergeCopyableHints(lines: TextLine[], hints: CopyableHint[]): Te
         out[idx] = { ...out[idx], text: patched };
         changed = true;
       }
+    } else if (hint.kind === "english") {
+      const idx = nearLineIndex(hint.y, hint.size);
+      if (idx < 0) continue;
+      const current = out[idx].text;
+      if (current.includes(hint.text)) continue;
+      const hintWords = hint.text.split(/\s+/);
+      if (hintWords.length >= 2) {
+        // Repair multi-word English phrases when OCR kept the exact word count with minor character slips.
+        const esc = hintWords.map((w) => `[A-Za-z0-9]{${Math.max(2, w.length - 2)},${w.length + 2}}`).join("\\s+");
+        const m = new RegExp(`(?<![A-Za-z])${esc}(?![A-Za-z])`).exec(current);
+        if (m) {
+          const sameInitials = m[0]
+            .split(/\s+/)
+            .filter((w, at) => w[0]?.toLowerCase() === hintWords[at]?.[0]?.toLowerCase()).length;
+          if (sameInitials >= Math.ceil(hintWords.length * 0.65)) {
+            out[idx] = { ...out[idx], text: `${current.slice(0, m.index)}${hint.text}${current.slice(m.index + m[0].length)}` };
+            changed = true;
+          }
+        }
+      }
     }
   }
   return changed ? out : lines;
@@ -1334,9 +1492,14 @@ async function readMissedHintBands(
   hints: CopyableHint[],
   worker: OcrWorker,
   scale = RENDER_SCALE,
+  grids: TableGrid[] = [],
 ): Promise<TextLine[]> {
   if (canvas.width <= 0 || canvas.height <= 0 || hints.length === 0) return [];
   const pageHeight = canvas.height / scale;
+  const gridBandsPt = grids.map((g) => ({
+    top: pageHeight - g.y0 / scale + 6,
+    bottom: pageHeight - g.y1 / scale - 28,
+  }));
   const bandHints = hints.filter((hint) => {
     if ((hint.kind !== "band" && hint.kind !== "url" && hint.kind !== "email") || hint.x1 - hint.x0 < 20) {
       return false;
@@ -1351,9 +1514,11 @@ async function readMissedHintBands(
     if (hint.kind === "email" || /@/.test(hint.text)) {
       return !lines.some((l) => EMAIL_ADDRESS.test(l.text) && Math.abs(l.y - hint.y) <= Math.max(10, hint.size));
     }
-    // Only re-read plain prose bands when whole-page OCR missed the row completely (>1.4x line height
-    // clear), so normal body paragraphs and signature lines are not re-cropped into noisy duplicates.
-    const sameRowTol = Math.max(16, hint.size * 1.45);
+    // Never re-crop plain prose bands inside or hugging detected ruled table borders.
+    if (gridBandsPt.some((gb) => hint.y >= gb.bottom && hint.y <= gb.top)) {
+      return false;
+    }
+    const sameRowTol = Math.max(9.5, hint.size * 0.92);
     return !lines.some(
       (line) =>
         Math.abs(line.y - hint.y) <= sameRowTol &&
@@ -1391,7 +1556,7 @@ async function readMissedHintBands(
   const pageWidth = canvas.width / scale;
   const found: TextLine[] = [];
   for (const band of groups) {
-    const padPt = band.urlOrEmail ? Math.max(6, band.size * 0.72) : Math.max(10, band.size * 1.1);
+    const padPt = band.urlOrEmail ? Math.max(6, band.size * 0.72) : Math.max(7.5, band.size * 0.78);
     const padPx = Math.round(padPt * scale);
     const centerPx = canvas.height - band.y * scale;
     const top = Math.max(0, Math.round(centerPx - padPx));
@@ -1692,6 +1857,402 @@ async function repairEmailLines(
   return changed ? repaired : lines;
 }
 
+/**
+ * Re-reads lines containing suspicious foreign/mixed Latin fragments (`ART`, `Graces`, `ta`,
+ * `SAAT`, `AL~`) using a pure-Bengali LSTM worker (`["ben"]`) on zoomed grayscale crops so English
+ * decoder beams cannot hijack Bengali glyphs. Anchors adjacent Bengali tokens or focused word boxes.
+ */
+async function repairSuspiciousWords(
+  canvas: HTMLCanvasElement,
+  lines: TextLine[],
+  rawWords: GridWord[],
+  hints: CopyableHint[],
+  getBenWorker: () => Promise<Worker>,
+  scale = RENDER_SCALE,
+): Promise<TextLine[]> {
+  if (canvas.width <= 0 || canvas.height <= 0 || lines.length === 0) return lines;
+  const pageWidthPt = canvas.width / scale;
+
+  const trustedTokens = new Set<string>();
+  for (const h of hints) {
+    if (h.kind === "email" || h.kind === "url" || h.kind === "acronym" || h.kind === "english") {
+      for (const part of h.text.split(/\s+/)) {
+        const clean = part.replace(/^[([{'"‘“]+|[)\]}'",;:.!?’”]+$/g, "").toLowerCase();
+        if (clean) trustedTokens.add(clean);
+      }
+    }
+  }
+  for (const acr of KNOWN_GOV_ACRONYMS) trustedTokens.add(acr.toLowerCase());
+
+  const stripPunct = (token: string) =>
+    token.replace(/^[([{'"‘“.,;:|¦~-]+|[)\]}'",;:.!?।’”|¦~-]+$/g, "");
+
+  const stripCase = (token: string) =>
+    token.replace(/-(?:এ|এর|তে|কে|র|সহ|সমূহ)$/u, "").replace(/[)\]}'",;:.!?।’”|¦~-]+$/g, "");
+
+  const isSuspectToken = (rawToken: string, prevTok: string | undefined, nextTok: string | undefined): boolean => {
+    if (!rawToken || /@|www\.|https?:/i.test(rawToken)) return false;
+    const core = stripPunct(rawToken);
+    if (!core || !/[A-Za-z]/.test(core)) return false;
+    // Ignore valid pure Bengali or pure numbers.
+    if (/^[\u0980-\u09FF]+$/.test(core)) return false;
+    const lower = core.toLowerCase();
+    const baseLower = stripCase(core).toLowerCase();
+    if (trustedTokens.has(lower) || trustedTokens.has(baseLower) || trustedTokens.has(rawToken.toLowerCase())) {
+      return false;
+    }
+    // Mixed noise characters inside ASCII token (`AL~`, `SAAT,`) or digits stuck inside Latin word.
+    if (/^[A-Za-z~-]{1,8}[~^`|]$/.test(rawToken) || /[~^`|]/.test(rawToken)) return true;
+    if (/^[IVXLCDM]{1,4}$/.test(core)) return false;
+    if (!/^[A-Za-z]{2,14}$/.test(core)) {
+      return /[A-Za-z]{2,}/.test(core) && core.length <= 12;
+    }
+    const prevBn = prevTok ? bengaliLetters(prevTok) >= 1 : false;
+    const nextBn = nextTok ? bengaliLetters(nextTok) >= 1 : false;
+    const nextIsNumCode = nextTok ? /^[০-৯0-9]{2,}[.,][০-৯0-9]{2,}/.test(nextTok) : false;
+    if (nextIsNumCode) return true;
+    if (!ENGLISH_DICT.has(lower)) return true;
+    if (prevBn && nextBn && (/^[A-Z]/.test(core) || core.length <= 4)) return true;
+    return false;
+  };
+
+  const tokenMatchesWhole = (candidate: string, target: string): boolean => {
+    const norm = (s: string) => stripPunct(s).replace(/[^\u0980-\u09FF]/g, "").replace(/ৰ/g, "র");
+    const a = norm(candidate);
+    const b = norm(target);
+    if (!a || !b) return false;
+    if (a === b) return true;
+    if (
+      a.length >= 3 &&
+      b.length >= 3 &&
+      Math.min(a.length, b.length) / Math.max(a.length, b.length) >= 0.72 &&
+      (a.includes(b) || b.includes(a))
+    ) {
+      return true;
+    }
+    const minPrefix = Math.min(a.length, b.length) <= 4 ? 2 : 3;
+    if (Math.abs(a.length - b.length) <= 3 && a.length >= minPrefix && b.length >= minPrefix) {
+      if (a.slice(0, minPrefix) === b.slice(0, minPrefix) || a.slice(-minPrefix) === b.slice(-minPrefix)) return true;
+    }
+    return false;
+  };
+
+  const tokenMatchesPart = (candidate: string, target: string): boolean => {
+    const segs = (s: string) =>
+      s
+        .split(/[/।,;]+/)
+        .map((part) => stripPunct(part).replace(/[^\u0980-\u09FF]/g, "").replace(/ৰ/g, "র"))
+        .filter((part) => part.length > 0);
+    const aParts = segs(candidate);
+    const bParts = segs(target);
+    for (const a of aParts) {
+      for (const b of bParts) {
+        if (a === b) return true;
+        if (a.length >= 4 && b.length >= 4 && (a.includes(b) || b.includes(a))) return true;
+      }
+    }
+    return false;
+  };
+
+  const findAnchorIndex = (benTokens: string[], target: string, startAfter = -1): number => {
+    const whole = benTokens.findIndex((t, idx) => idx > startAfter && tokenMatchesWhole(t, target));
+    if (whole >= 0) return whole;
+    if (target.includes("/")) {
+      return benTokens.findIndex((t, idx) => idx > startAfter && tokenMatchesPart(t, target));
+    }
+    return -1;
+  };
+
+  const exactOrSameWord = (candidate: string, neighbor: string): boolean => {
+    const a = stripPunct(candidate).replace(/[^\u0980-\u09FF]/g, "").replace(/ৰ/g, "র");
+    const b = stripPunct(neighbor).replace(/[^\u0980-\u09FF]/g, "").replace(/ৰ/g, "র");
+    if (!a || !b) return false;
+    return a === b;
+  };
+
+  const candidates = lines
+    .map((line, index) => ({ line, index }))
+    .filter(({ line }) => {
+      if (bengaliLetters(line.text) < 4) return false;
+      const parts = line.text.split(/\s+/).filter(Boolean);
+      return parts.some(
+        (tok, idx) =>
+          !/([a-z])\1\1/.test(tok) &&
+          isSuspectToken(tok, parts[idx - 1], parts[idx + 1]),
+      );
+    })
+    .slice(0, 24);
+
+  if (candidates.length === 0) return lines;
+
+  let benWorker: Worker;
+  try {
+    benWorker = await getBenWorker();
+  } catch {
+    return lines;
+  }
+
+  const out = [...lines];
+  let changed = false;
+
+  for (const { line, index } of candidates) {
+    const tokens = line.text.split(/\s+/).filter(Boolean);
+    const padPtY = Math.max(5.5, (line.size || 10) * 0.65);
+    const lineBottomPx = canvas.height - (line.y - padPtY) * scale;
+    const lineTopPx = canvas.height - (line.y + (line.size || 10) + padPtY) * scale;
+    const leftPx = Math.max(0, Math.round((line.x0 - 8) * scale));
+    const rightPx = Math.min(canvas.width, Math.round((line.x1 + 8) * scale));
+    const topPx = Math.max(0, Math.round(lineTopPx));
+    const heightPx = Math.min(canvas.height, Math.round(lineBottomPx)) - topPx;
+    const widthPx = rightPx - leftPx;
+    if (widthPx < 24 || heightPx < 10) continue;
+
+    const up = scale >= 3 ? 2.0 : 2.8;
+    const wp = 26;
+    const crop = document.createElement("canvas");
+    crop.width = Math.round(widthPx * up) + wp * 2;
+    crop.height = Math.round(heightPx * up) + wp * 2;
+    let benLineText = "";
+    try {
+      const ctx = crop.getContext("2d", { willReadFrequently: true });
+      if (ctx) {
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, crop.width, crop.height);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+        ctx.filter = "grayscale(1) contrast(1.22)";
+        ctx.drawImage(canvas, leftPx, topPx, widthPx, heightPx, wp, wp, Math.round(widthPx * up), Math.round(heightPx * up));
+        ctx.filter = "none";
+        for (const psm of ["7", "6"]) {
+          await benWorker.setParameters({
+            tessedit_pageseg_mode: psm as PSM,
+            preserve_interword_spaces: "1",
+            user_defined_dpi: "350",
+          });
+          const res = await benWorker.recognize(crop);
+          const candidateText = repairOcrText(normalizeUnicodeText(stripLeaders(res.data.text ?? "")));
+          if (bengaliLetters(candidateText) > bengaliLetters(benLineText)) {
+            benLineText = candidateText;
+          }
+          if (bengaliLetters(benLineText) >= Math.max(8, Math.round(bengaliLetters(line.text) * 0.8))) {
+            break;
+          }
+        }
+      }
+    } finally {
+      crop.width = 0;
+      crop.height = 0;
+    }
+
+    const benTokens = benLineText ? benLineText.split(/\s+/).filter(Boolean) : [];
+    const updatedTokens = [...tokens];
+    let lineModified = false;
+
+    for (let i = 0; i < tokens.length; i += 1) {
+      if (!isSuspectToken(tokens[i], tokens[i - 1], tokens[i + 1])) continue;
+      const origRaw = tokens[i];
+      const trailingPunct = /([,;:.!?।]+)$/.exec(origRaw)?.[1] ?? "";
+      const leadingPunct = /^([(]+)/.exec(origRaw)?.[1] ?? "";
+      const prevTok = tokens[i - 1];
+      const nextTok = tokens[i + 1];
+
+      // Special handling for corrupted memo prefix at index 0 before segmented digits ("AL~ ৪৫.০৩...")
+      if (i === 0 && nextTok && /^[০-৯0-9]{1,3}[.,][০-৯0-9]{2}/.test(nextTok)) {
+        const digitPos = benTokens.findIndex((t) => /^[০-৯0-9]{1,3}[.,][০-৯0-9]{2}/.test(t));
+        if (digitPos > 0) {
+          const prefix = benTokens.slice(0, digitPos).join(" ");
+          if (bengaliLetters(prefix) >= 1 && !/[A-Za-z]/.test(prefix)) {
+            const cleanPrefix = prefix.length <= 5 && /^ন/.test(prefix) ? "নং-" : prefix.length <= 4 && /^স/.test(prefix) ? "নং-" : prefix;
+            updatedTokens[i] = cleanPrefix;
+            lineModified = true;
+            continue;
+          }
+        }
+      }
+
+      // Find left and right Bengali anchor positions inside benTokens to slice out the pure-Bengali span.
+      const prevIdx =
+        prevTok && bengaliLetters(prevTok) >= 2
+          ? findAnchorIndex(benTokens, prevTok)
+          : i === 0
+            ? -1
+            : -2;
+      const searchStart = prevIdx >= 0 ? prevIdx + 1 : i === 0 ? 0 : -1;
+      const tailIsNonBengali = tokens.slice(i + 1).every((t) => bengaliLetters(t) < 2);
+      const nextIdx =
+        searchStart >= 0 && nextTok && bengaliLetters(nextTok) >= 2
+          ? findAnchorIndex(benTokens, nextTok, searchStart)
+          : i === tokens.length - 1 || tailIsNonBengali
+            ? benTokens.length
+            : -1;
+
+      let candidate = "";
+      if (searchStart >= 0 && nextIdx > searchStart && nextIdx - searchStart <= 4) {
+        const slice = benTokens.slice(searchStart, nextIdx);
+        while (slice.length >= 2 && (bengaliLetters(slice[slice.length - 1]) <= 2 || /^[০-৯0-9,.;:-]+$/.test(slice[slice.length - 1]))) {
+          slice.pop();
+        }
+        candidate = slice.join(" ");
+      }
+      if (!candidate) {
+        // Fallback: first crop a tight 3-word context neighborhood around rawMatch (immune to scan
+        // tilt and foreign words elsewhere on the line), then fall back to single-word PSM 8.
+        let bestRawMatch: GridWord | undefined;
+        let bestRawDist = Infinity;
+        for (const w of rawWords) {
+          if (w.text !== origRaw && stripPunct(w.text) !== stripPunct(origRaw)) continue;
+          const bottomY = canvas.height / scale - w.bottom / scale;
+          const midY = pageWidthPt > 0 ? canvas.height / scale - (w.top + w.bottom) / (2 * scale) : line.y;
+          const dist = Math.min(Math.abs(bottomY - line.y), Math.abs(midY - line.y));
+          if (dist <= Math.max(16, (line.size || 10) * 1.5) && dist < bestRawDist) {
+            bestRawDist = dist;
+            bestRawMatch = w;
+          }
+        }
+        const rawMatch = bestRawMatch;
+        if (rawMatch) {
+          const matchMidY = (rawMatch.top + rawMatch.bottom) / 2;
+          const sameBandWords = rawWords.filter(
+            (w) =>
+              w !== rawMatch &&
+              Math.abs((w.top + w.bottom) / 2 - matchMidY) <= Math.max(8 * scale, (line.size || 10) * 0.85 * scale),
+          );
+          const leftWord = sameBandWords
+            .filter((w) => w.x1 <= rawMatch.x0 + 6 * scale)
+            .sort((a, b) => b.x1 - a.x1)[0];
+          const rightWord = sameBandWords
+            .filter((w) => w.x0 >= rawMatch.x1 - 6 * scale)
+            .sort((a, b) => a.x0 - b.x0)[0];
+          if (leftWord || rightWord) {
+            const ctxPadX = Math.round(5 * scale);
+            const ctxPadY = Math.round(5 * scale);
+            const boxSet = [leftWord, rawMatch, rightWord].filter((w): w is GridWord => Boolean(w));
+            const cx0 = Math.max(0, Math.min(...boxSet.map((w) => w.x0)) - ctxPadX);
+            const cy0 = Math.max(0, Math.min(...boxSet.map((w) => w.top)) - ctxPadY);
+            const cx1 = Math.min(canvas.width, Math.max(...boxSet.map((w) => w.x1)) + ctxPadX);
+            const cy1 = Math.min(canvas.height, Math.max(...boxSet.map((w) => w.bottom)) + ctxPadY);
+            if (cx1 - cx0 >= 16 && cy1 - cy0 >= 8) {
+              const cc = document.createElement("canvas");
+              const cup = scale >= 3 ? 2.5 : 3.2;
+              const cpad = 24;
+              const cRightPad = 40;
+              cc.width = Math.round((cx1 - cx0) * cup) + cpad + cRightPad;
+              cc.height = Math.round((cy1 - cy0) * cup) + cpad * 2;
+              try {
+                const cctx = cc.getContext("2d", { willReadFrequently: true });
+                if (cctx) {
+                  cctx.fillStyle = "#ffffff";
+                  cctx.fillRect(0, 0, cc.width, cc.height);
+                  cctx.imageSmoothingEnabled = true;
+                  cctx.imageSmoothingQuality = "high";
+                  cctx.filter = "grayscale(1) contrast(1.18)";
+                  cctx.drawImage(canvas, cx0, cy0, cx1 - cx0, cy1 - cy0, cpad, cpad, Math.round((cx1 - cx0) * cup), Math.round((cy1 - cy0) * cup));
+                  cctx.filter = "none";
+                  await benWorker.setParameters({
+                    tessedit_pageseg_mode: "7" as PSM,
+                    preserve_interword_spaces: "1",
+                    user_defined_dpi: "350",
+                  });
+                  const cr = await benWorker.recognize(cc);
+                  const cText = repairOcrText(normalizeUnicodeText(stripLeaders((cr.data.text ?? "").replace(/\s+/g, " ").trim())));
+                  const cToks = cText.split(/\s+/).filter(Boolean);
+                  const cLeftIdx =
+                    prevTok && bengaliLetters(prevTok) >= 2 ? findAnchorIndex(cToks, prevTok) : -1;
+                  const cStart = cLeftIdx >= 0 ? cLeftIdx + 1 : prevTok && bengaliLetters(prevTok) < 2 ? 0 : -1;
+                  const cRightIdx =
+                    cStart >= 0 && nextTok && bengaliLetters(nextTok) >= 2
+                      ? findAnchorIndex(cToks, nextTok, cStart)
+                      : cStart >= 0 && (i === tokens.length - 1 || tailIsNonBengali)
+                        ? cToks.length
+                        : -1;
+                  if (cStart >= 0 && cRightIdx > cStart && cRightIdx - cStart <= 3) {
+                    const cSlice = cToks.slice(cStart, cRightIdx);
+                    while (
+                      cSlice.length >= 2 &&
+                      (bengaliLetters(cSlice[cSlice.length - 1]) <= 2 || /^[০-৯0-9,.;:-]+$/.test(cSlice[cSlice.length - 1]))
+                    ) {
+                      cSlice.pop();
+                    }
+                    candidate = cSlice.join(" ");
+                  }
+                }
+              } finally {
+                cc.width = 0;
+                cc.height = 0;
+              }
+            }
+          }
+          if (!candidate) {
+            const wPadX = Math.round(6 * scale);
+            const wPadY = Math.round(5 * scale);
+            const wx0 = Math.max(0, Math.round(rawMatch.x0) - wPadX);
+            const wy0 = Math.max(0, Math.round(rawMatch.top) - wPadY);
+            const wx1 = Math.min(canvas.width, Math.round(rawMatch.x1) + wPadX);
+            const wy1 = Math.min(canvas.height, Math.round(rawMatch.bottom) + wPadY);
+            if (wx1 - wx0 >= 8 && wy1 - wy0 >= 8) {
+              const wc = document.createElement("canvas");
+              const wup = scale >= 3 ? 3.5 : 4.2;
+              const wpad = 24;
+              const wRightPad = 48;
+              wc.width = Math.round((wx1 - wx0) * wup) + wpad + wRightPad;
+              wc.height = Math.round((wy1 - wy0) * wup) + wpad * 2;
+              try {
+                const wctx = wc.getContext("2d", { willReadFrequently: true });
+                if (wctx) {
+                  wctx.fillStyle = "#ffffff";
+                  wctx.fillRect(0, 0, wc.width, wc.height);
+                  wctx.imageSmoothingEnabled = true;
+                  wctx.imageSmoothingQuality = "high";
+                  wctx.filter = "grayscale(1) contrast(1.16)";
+                  wctx.drawImage(canvas, wx0, wy0, wx1 - wx0, wy1 - wy0, wpad, wpad, Math.round((wx1 - wx0) * wup), Math.round((wy1 - wy0) * wup));
+                  wctx.filter = "none";
+                  await benWorker.setParameters({ tessedit_pageseg_mode: "8" as PSM, user_defined_dpi: "400" });
+                  const wr = await benWorker.recognize(wc);
+                  const wClean = repairOcrText(normalizeUnicodeText((wr.data.text ?? "").replace(/\s+/g, " ").trim()));
+                  if ((wr.data.confidence ?? 0) >= 34 && bengaliLetters(wClean) >= 2 && !/[A-Za-z]/.test(wClean)) {
+                    candidate = wClean;
+                  }
+                }
+              } finally {
+                wc.width = 0;
+                wc.height = 0;
+              }
+            }
+          }
+        }
+      }
+
+      const strippedCand = stripPunct(candidate);
+      if (
+        strippedCand &&
+        bengaliLetters(strippedCand) >= 1 &&
+        !/[A-Za-z]/.test(strippedCand) &&
+        !isSootNoise(strippedCand) &&
+        !exactOrSameWord(strippedCand, prevTok ?? "") &&
+        !exactOrSameWord(strippedCand, nextTok ?? "")
+      ) {
+        const normTrailing = trailingPunct && !/[।,;:.!?]$/.test(strippedCand) ? trailingPunct : "";
+        updatedTokens[i] = `${leadingPunct}${strippedCand}${normTrailing}`;
+        // Eat a stray single ASCII digit token dangling right after the fixed Bengali word ("SAAT, 3;").
+        if (nextTok && /^[0-9]([;।])$/.test(nextTok)) {
+          updatedTokens[i + 1] = "";
+          updatedTokens[i] = `${leadingPunct}${strippedCand}${nextTok.slice(-1)}`;
+        }
+        lineModified = true;
+      }
+    }
+
+    if (lineModified) {
+      out[index] = {
+        ...line,
+        text: repairOcrText(normalizeUnicodeText(updatedTokens.join(" "))),
+      };
+      changed = true;
+    }
+  }
+  return changed ? out : lines;
+}
+
 type PdfDocument = Awaited<ReturnType<typeof openPdf>>;
 
 export async function renderPage(pdf: PdfDocument, pageNumber: number, scale = RENDER_SCALE): Promise<HTMLCanvasElement> {
@@ -1906,6 +2467,53 @@ export function tablesFromGray(gray: GrayImage, data: unknown): DetectedTable[] 
   return tablesFromWords(grids, toWords(data));
 }
 
+/**
+ * Splits any Tesseract OcrLine whose words actually straddle two distinct vertical baselines
+ * so adjacent tightly spaced rows (12-13pt pitch) never merge into one scrambled line.
+ */
+function splitOcrLinesByBaseline(rawLines: OcrLine[], scale: number): OcrLine[] {
+  const split: OcrLine[] = [];
+  for (const line of rawLines) {
+    const words = (line.words ?? []).filter((w) => (w.text ?? "").trim() && w.bbox);
+    if (words.length < 3) {
+      split.push(line);
+      continue;
+    }
+    const wordHeights = words.map((w) => Math.max(1, w.bbox!.y1 - w.bbox!.y0)).sort((a, b) => a - b);
+    const medH = wordHeights[Math.floor(wordHeights.length / 2)] ?? 10 * scale;
+    const rowTol = Math.max(5 * scale, medH * 0.78);
+    const byTop = [...words].sort((a, b) => (a.bbox!.y0 + a.bbox!.y1) / 2 - (b.bbox!.y0 + b.bbox!.y1) / 2);
+    const clusters: Array<typeof words> = [];
+    for (const w of byTop) {
+      const cy = (w.bbox!.y0 + w.bbox!.y1) / 2;
+      const last = clusters[clusters.length - 1];
+      const lastCy = last ? (last[0].bbox!.y0 + last[0].bbox!.y1) / 2 : cy;
+      if (last && Math.abs(cy - lastCy) <= rowTol) {
+        last.push(w);
+      } else {
+        clusters.push([w]);
+      }
+    }
+    if (clusters.length <= 1) {
+      split.push(line);
+      continue;
+    }
+    for (const cluster of clusters) {
+      const ordered = [...cluster].sort((a, b) => a.bbox!.x0 - b.bbox!.x0);
+      const x0 = Math.min(...ordered.map((w) => w.bbox!.x0));
+      const y0 = Math.min(...ordered.map((w) => w.bbox!.y0));
+      const x1 = Math.max(...ordered.map((w) => w.bbox!.x1));
+      const y1 = Math.max(...ordered.map((w) => w.bbox!.y1));
+      split.push({
+        text: ordered.map((w) => (w.text ?? "").trim()).join(" "),
+        bbox: { x0, y0, x1, y1 },
+        words: ordered,
+      });
+    }
+  }
+  return split;
+}
+
 export function toLines(
   data: unknown,
   canvasHeight: number,
@@ -1913,8 +2521,9 @@ export function toLines(
   scale = RENDER_SCALE,
 ): TextLine[] {
   const page = data as OcrPage;
-  const lines: OcrLine[] =
+  const rawLines: OcrLine[] =
     page.lines ?? page.blocks?.flatMap((block) => block.paragraphs?.flatMap((paragraph) => paragraph.lines ?? []) ?? []) ?? [];
+  const lines = splitOcrLinesByBaseline(rawLines, scale);
   const usable = lines.filter((line) => (line.text ?? "").trim() && line.bbox);
   // Compute each line's height from its word boxes' median when available so a single tall pen
   // stroke or vowel mark cannot inflate a body line into a heading.
@@ -1946,14 +2555,38 @@ export function toLines(
       if (tokens.length >= 3 && avgTokenLen <= 2.3 && !/[\u0980-\u09FF]{3,}|[A-Za-z]{4,}/.test(text)) return null;
       if (/^[A-Za-z]{1,5}\)$/.test(text)) return null;
       if (bengaliLinesCount >= 6 && /^[A-Za-z.,:;)]{1,4}$/.test(text)) return null;
-      if (bengaliLinesCount >= 6 && /^(?:[a-z]{1,4}|[A-Za-z]{2,4})\s+(?:[a-z]{2,4}|[০-৯0-9])$/.test(text)) return null;
+      if (bengaliLinesCount >= 6 && /^(?:[a-z]{1,4}|[A-Za-z]{2,4})\s+(?:[a-z]{1,4}|[০-৯0-9])$/.test(text)) return null;
       if (bengaliLinesCount >= 6 && /^[০-৯0-9]{1,2}[।.)]\s*[০-৯0-9]{0,2}$/.test(text)) return null;
+      // Use median word baseline bottom when available so one drooping smudge/leader cannot shift line.y down.
+      const wordBottoms = (line.words ?? [])
+        .filter((w) => w.bbox && /[\u0980-\u09FFA-Za-z0-9০-৯]/.test(w.text ?? ""))
+        .map((w) => w.bbox!.y1)
+        .sort((a, b) => a - b);
+      const effectiveY1 = wordBottoms.length >= 2 ? wordBottoms[Math.floor(wordBottoms.length / 2)] : box.y1;
+      const yPt = canvasHeight / scale - effectiveY1 / scale;
+      if (
+        text.length <= 20 &&
+        bengaliLetters(text) <= 2 &&
+        !EMAIL_ADDRESS.test(text) &&
+        !/www\.|https?:/i.test(text) &&
+        !LIST_ENTRY.test(text) &&
+        !/^[A-Z]{2,8}$/.test(text.trim()) &&
+        !/^[০-৯0-9]{1,2}[./-][০-৯0-9]{1,2}[./-][০-৯0-9]{2,4}$/.test(text.trim()) &&
+        ((bengaliLinesCount >= 6 &&
+          (/[A-Za-z]{2,}/.test(text) ||
+            (yPt < (canvasHeight / scale) * 0.48 && tokens.length <= 4 && /[০-৯0-9]{2,}\s+[০-৯0-9]{4,}/.test(text)))) ||
+          (yPt < (canvasHeight / scale) * 0.48 &&
+            tokens.length <= 4 &&
+            /^[\u0980-\u09FF]{1,2}\s+[০-৯0-9]{2,}\s+(?:[A-Z]{2,}|[০-৯0-9]{4,})$/.test(text)))
+      ) {
+        return null;
+      }
       const height = lineHeight(line);
       const span: TextSpan = {
         text,
         x: box.x0 / scale,
         width: (box.x1 - box.x0) / scale,
-        y: canvasHeight / scale - box.y1 / scale,
+        y: yPt,
         size: sizeOf(height),
         bold: false,
       };

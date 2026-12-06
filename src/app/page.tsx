@@ -9,6 +9,7 @@ import {
   Languages,
   ListFilter,
   Mic,
+  RefreshCcw,
   ScanText,
   Sigma,
   Sparkles,
@@ -16,6 +17,10 @@ import {
   Volume2,
   Wrench,
 } from "lucide-react";
+
+function RefreshCcwIcon() {
+  return <RefreshCcw size={18} className="quick-card__icon" aria-hidden="true" />;
+}
 import { BatchUpload } from "@/components/batch-upload";
 import { HomeWorkbench } from "@/components/home-workbench";
 import { RecentDocuments } from "@/components/recent-documents";
@@ -125,17 +130,16 @@ export default function HomePage() {
     <>
       <section className="hero-stage" aria-labelledby="hero-title">
         <div className="shell hero-stage__grid">
-          <div>
+          <div className="hero-stage__copy">
             <span className="eyebrow" style={{ color: "#34d399" }}>
               এক জায়গায় বাংলা PDF, OCR, ফন্ট ও ভাষা স্টুডিও
             </span>
             <h1 id="hero-title">বাংলা PDF, ফন্ট, টাইপিং ও লেখার পূর্ণাঙ্গ স্টুডিও</h1>
             <p className="hero-stage__lead">
-              স্ক্যান করা বা Bijoy ফন্টে লেখা{" "}
-              <strong style={{ color: "#ffffff" }}>বাংলা PDF</strong> থেকে টেবিল-ছবিসহ{" "}
-              <strong style={{ color: "#ffffff" }}>Word (.docx)</strong> বানান; পাশাপাশি সরাসরি ফোনেটিক টাইপিং,{" "}
+              স্ক্যান করা বা Bijoy ফন্টে লেখা <strong style={{ color: "#ffffff" }}>বাংলা PDF</strong> থেকে টেবিল-ছবিসহ{" "}
+              <strong style={{ color: "#ffffff" }}>Word (.docx)</strong> বানান; পাশাপাশি ফোনেটিক টাইপিং,{" "}
               <strong style={{ color: "#ffffff" }}>৮টি ওপেন-সোর্স বাংলা ফন্ট</strong> প্রিভিউ ও এম্বেডিং, বানান যাচাই,
-              বিজয় রূপান্তর ও কণ্ঠ টুল — সবকিছু আপনার ব্রাউজারেই।
+              বিজয় রূপান্তর এবং কণ্ঠ টুল — সবকিছু আপনার ব্রাউজারেই।
             </p>
             <div className="hero-stage__actions">
               <a href="#workbench" className="btn btn--emerald">
@@ -148,10 +152,13 @@ export default function HomePage() {
                 ব্যাচ ও সংরক্ষিত ডেস্ক
               </a>
             </div>
-            <p className="hero-stage__facts mono">
-              <ScanText size={14} style={{ display: "inline", verticalAlign: "-2px", marginRight: 6 }} aria-hidden="true" />
-              PDF → DOCX · ইন-ব্রাউজার বাংলা+ইংরেজি OCR · ৮টি SIL OFL ফন্ট · কোন ফাইল সার্ভারে যায় না
-            </p>
+            <div className="hero-pillars" aria-label="মূল সক্ষমতা">
+              <span className="hero-pillar">
+                <ScanText size={14} aria-hidden="true" /> দ্বৈত বাংলা+ইংরেজি OCR ও সরাসরি PDF ইঞ্জিন
+              </span>
+              <span className="hero-pillar">৮টি SIL OFL ফন্ট এম্বেডিং</span>
+              <span className="hero-pillar">শতভাগ ব্রাউজারে চলে · কোন ফাইল আপলোড হয় না</span>
+            </div>
           </div>
 
           <div className="hero-stage__dock">
@@ -163,6 +170,39 @@ export default function HomePage() {
             </div>
             <UploadForm />
           </div>
+        </div>
+      </section>
+
+      <section className="quick-strip" aria-label="দ্রুত প্রবেশ">
+        <div className="shell quick-strip__grid">
+          <Link href="/studio/" className="quick-card">
+            <ScanText size={18} className="quick-card__icon" aria-hidden="true" />
+            <div>
+              <strong>PDF → Word স্টুডিও</strong>
+              <span>স্ক্যান OCR + সরাসরি লিপি</span>
+            </div>
+          </Link>
+          <a href="#workbench" className="quick-card">
+            <Keyboard size={18} className="quick-card__icon" aria-hidden="true" />
+            <div>
+              <strong>টাইপিং ও ৮টি বাংলা ফন্ট</strong>
+              <span>Avro / ITRANS + লাইভ তুলনা</span>
+            </div>
+          </a>
+          <Link href="/tools/spellcheck/" className="quick-card">
+            <Wrench size={18} className="quick-card__icon" aria-hidden="true" />
+            <div>
+              <strong>বানান, কণ্ঠ ও অনুবাদ</strong>
+              <span>বাংলা একাডেমি রীতি ও TTS</span>
+            </div>
+          </Link>
+          <Link href="/tools/docx/" className="quick-card">
+            <RefreshCcwIcon />
+            <div>
+              <strong>Bijoy ↔ ইউনিকোড</strong>
+              <span>SutonnyMJ টেক্সট ও .docx</span>
+            </div>
+          </Link>
         </div>
       </section>
 

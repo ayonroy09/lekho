@@ -27,7 +27,7 @@ const wordFixes: Array<[RegExp, string]> = [
   [/\bPDS\s*[-–—]\s*(?:9|9%|93|94|aa|sa|9F)(?=\s+(?:হালনাগাদ|তথ্য|সংযুক্ত|এ(?!\p{L})))/giu, "PDS-এ"],
   [/\)\s*-\s*aa\b/gi, ")-এর"],
   // Same page, same table: the P of PDS comes back as a Bengali চ/চুগ with a broken bracket.
-  [/(?<!\p{L})[চপ]ু?গ?\s*['’]?\)\s*['’]?[39S](?!\p{N})/gu, "PDS"],
+  [/(?<!\p{L})[চপ]ু?গ?\s*['’]?\)\s*['’]?[39S]{1,2}(?!\p{N})/gu, "PDS"],
   [/(?<!\p{L})71735(?=-এর)/gu, "PDS"],
   [/\bNID\s+(?:08[:.]?0|০৪[:.]?০)\b/gi, "NID Card"],
   [/এব["”']\s*9\s+ক্ষেত্রে/g, "এবং এ ক্ষেত্রে"],
@@ -45,29 +45,40 @@ const wordFixes: Array<[RegExp, string]> = [
   [/(?<!\p{L})বিডাগ(?!\p{L})/gu, "বিভাগ"],
   [/(?<!\p{L})সাটিফিকেট(?!\p{L})/gu, "সার্টিফিকেট"],
   [/(?<!\p{L})ইন(?:স্ম|ন্ম)াক্টর(?!\p{L})/gu, "ইনস্ট্রাক্টর"],
+  [/(?<!\p{L})(?:ইনস্মাস্থর|ইনস্মাস্টর)(?=[।\s,;:-]|$)/gu, "ইনস্ট্রাক্টর"],
+  [/(?<!\p{L})ইনচাজ(?=[।\s,;:-]|$)/gu, "ইনচার্জ"],
   [/(?<!\p{L})ইনন্টিটিউট(?!\p{L})/gu, "ইনস্টিটিউট"],
-  [/(?<!\p{L})হালমাগাদ(?!\p{L})/gu, "হালনাগাদ"],
+  [/(?<!\p{L})(?:হালমাগাদ|হালগাগাদ)(?!\p{L})/gu, "হালনাগাদ"],
   [/(?<!\p{L})অধাক্ষ(?!\p{L})/gu, "অধ্যক্ষ"],
   [/(?<!\p{L})অফিসারী(?=[,;।\s]|$)/gu, "অফিসার"],
+  [/(?<!\p{L})অফ্কিস(?=[।\s,;:-]|$)/gu, "অফিস"],
   [/(?<!\p{L})কো-অর্ডিনেটরী(?=[,;।\s]|$)/gu, "কো-অর্ডিনেটর"],
   [/(?<!\p{L})সম্বিবেশ(?!\p{L})/gu, "সন্নিবেশ"],
+  [/(?<!\p{L})সাম্ববরেশ(?=[।\s,;:-]|$)/gu, "সন্নিবেশ"],
   [/(?<!\p{L})(?:সুদ্ভুভাবে|সুষ্ভুভাবে|সৃষ্ভুভাবে)(?!\p{L})/gu, "সুষ্ঠুভাবে"],
   [/(?<!\p{L})পাঠযোগায(?!\p{L})/gu, "পাঠযোগ্য"],
-  [/(?<!\p{L})নাসিং(?=[।\s,;:-]|$)/gu, "নার্সিং"],
-  [/(?<!\p{L})নালিং(?=[।\s,;:-]|$)/gu, "নার্সিং"],
-  [/(?<!\p{L})হাল্পাত্তাল(?=[।\s,;:-]|$)/gu, "হাসপাতাল"],
-  [/(?<!\p{L})হাসপাত্তাল(?=[।\s,;:-]|$)/gu, "হাসপাতাল"],
-  [/(?<!\p{L})মিউওয়াইফারি(?!\p{L})/gu, "মিডওয়াইফারি"],
-  [/(?<!\p{L})স্থাস্থ্য(?!\p{L})/gu, "স্বাস্থ্য"],
+  [/(?<!\p{L})(?:নাসিং|নালিং|নাপিং|নারি)(?=[।\s,;:-]|$)/gu, "নার্সিং"],
+  [/(?<!\p{L})(?:হাল্পাত্তাল|হাসপাত্তাল)(?=[।\s,;:-]|$)/gu, "হাসপাতাল"],
+  [/(?<!\p{L})(?:মিউওয়াইফারি|শিডওয়াইফারি)(?!\p{L})/gu, "মিডওয়াইফারি"],
+  [/(?<!\p{L})অধিপ্টর(?=[।\s,;:-]|$)/gu, "অধিদপ্তর"],
+  [/(?<!\p{L})(?:স্থাস্থ্য|স্রাস্থ্য)(?!\p{L})/gu, "স্বাস্থ্য"],
   [/(?<!\p{L})স্বাস্থ(?=\s+সেবা)/gu, "স্বাস্থ্য"],
   [/(?<!\p{L})কলাাণ(?!\p{L})/gu, "কল্যাণ"],
+  [/(?<!\p{L})সচিব্যালয়(?=[।\s,;:-]|$)/gu, "সচিবালয়"],
   [/(?<!\p{L})অন্যানা(?!\p{L})/gu, "অন্যান্য"],
   [/(?<!\p{L})বাজ্ঞেট(?!\p{L})/gu, "বাজেট"],
-  [/(?<!\p{L})আবশি্যিক(?:ভাবে|ৃভাবে|ৃভারবে)(?!\p{L})/gu, "আবশ্যিকভাবে"],
+  [/(?<!\p{L})(?:আবশি্যিক|আবাশ্যক)(?:ভাবে|ৃভাবে|ৃভারবে|ভারে)(?!\p{L})/gu, "আবশ্যিকভাবে"],
   [/(?<!\p{L})প্রাসঙ্পিক(?!\p{L})/gu, "প্রাসঙ্গিক"],
-  [/(?<!\p{L})কর্মকা(?=[,;।\s]|$)/gu, "কর্মকর্তা"],
+  [/(?<!\p{L})(?:কর্মকা|কর্মকতা)(?=[,;।\s]|$)/gu, "কর্মকর্তা"],
   [/(?<!\p{L})উপছ্ঞেলা(?!\p{L})/gu, "উপজেলা"],
-  [/(?<!\p{L})হিসার(?!\p{L})/gu, "হিসাব"],
+  [/(?<!\p{L})হিসার(?=\s+রক্ষণ|$)/gu, "হিসাব"],
+  [/(?<!\p{L})পিএমআইএসা(?=\)|[।\s,;:-]|$)/gu, "পিএমআইএস"],
+  [/(?<!\p{L})উপলেবা(?=[।\s,;:-]|\p{L}|$)/gu, "উপসেবা"],
+  [/(?<!\p{L})(?:তন্বাবধায়ক|তদ্বাবধায়ক|তন্তবাবধায়[কূ]?|তন্ত[া]?[রৰ]ধায়স?ক|তত্ত[া]?[রৰ]ধায়স?ক|তদ্তাবধায়ক)/gu, "তত্ত্বাবধায়ক"],
+  [/(?<!\p{L})লেবা(?=\s+তত্ত্বাবধায়ক)/gu, "সেবা"],
+  [/(?<!\p{L})(?:নিয়ন্কের|নিয়নকের|নিয়ন্তকের)(?=[।\s,;:-]|$)/gu, "নিয়ন্ত্রকের"],
+  [/(?<!\p{L})(?:নিষীক্ষা|নিরীক্ষ)(?=\s+ও\s+হিসাব)/gu, "নিরীক্ষা"],
+  [/(?<!\p{L})হৃবে(?=[।\s,;:-]|$)/gu, "হবে"],
   // 144 dpi table crops and 216 dpi full-page passes clip narrow vowel signs/subscript dots inside division names.
   [/(?<![\p{L}])[চঢ]ট্?ট?গাম(?![\p{L}])/gu, "চট্টগ্রাম"],
   [/(?<![\p{L}])ববিশাল(?![\p{L}])/gu, "বরিশাল"],
@@ -80,13 +91,20 @@ const wordFixes: Array<[RegExp, string]> = [
   [/(?<!\p{L})গ্রহনযোগ্য(?!\p{L})/gu, "গ্রহণযোগ্য"],
   [/(?<!\p{L})প্রহনযোগ্য(?!\p{L})/gu, "গ্রহণযোগ্য"],
   [/(?<!\p{L})গ্রহনের(?!\p{L})/gu, "গ্রহণের"],
-  [/(?<!\p{L})(?:জ্াতার্থে|জ্যাতার্থে|ডঞাতার্থে|ড্বাতার্থে)(?!\p{L})/gu, "জ্ঞাতার্থে"],
-  [/(?<!\p{L})(?:চ139|চ১১৯|ঢা\)৪)(?=-এ(?!\p{L})|-এর(?!\p{L}))/gu, "PDS"],
+  [/(?<!\p{L})(?:জ্াতার্থে|জ্যাতার্থে|ডঞাতার্থে|ড্বাতার্থে|ছাতাথে)(?!\p{L})/gu, "জ্ঞাতার্থে"],
+  [/(?<!\p{L})কাযাথে(?=[।\s,;:-]|$)/gu, "কার্যার্থে"],
+  [/(?<!\p{L})চু?[০-৯0-9)]{2,4}[39S]?(?=-এ(?!\p{L})|-এর(?!\p{L}))/gu, "PDS"],
+  [/(?<!\p{L})(?:সিডিল|সিদ্জিল|সিদ্ভিল|লিঁ?ডিল)(?=\s+(?:সার্জন|সাম্ধন|সা[জঞ]্?[জধ]ন))/gu, "সিভিল"],
+  [/(?<!\p{L})(?:সাম্ধন|সা[জঞ]্?[জধ]ন)(?=[।\s,;:-]|$)/gu, "সার্জন"],
+  [/(?<!\p{L})ঢা\)৪(?=-এ(?!\p{L})|-এর(?!\p{L}))/gu, "PDS"],
   [/(?<!\p{L})তত্বাবধায়ক/gu, "তত্ত্বাবধায়ক"],
   [/(?<!\p{L})প্রাসঙ্ণিক(?!\p{L})/gu, "প্রাসঙ্গিক"],
   [/(?<!\p{L})কলেজ্ব(?=[।\s,/;:-]|$)/gu, "কলেজ"],
-  [/(?<!\p{L})ইনস্মাস্টর(?!\p{L})/gu, "ইনস্ট্রাক্টর"],
-  [/(?<!\p{L})সিডিল(?=\s+সার্জন)/gu, "সিভিল"],
+  [/(?<!\p{L})নাস(?=\s*,?\s*সিভিল)/gu, "নার্স"],
+  [/(?<!\p{L})পতটি(?=[)\]}।\s,;:-]|$)/gu, "পত্রটি"],
+  [/(?<!\p{L})নার্সিং\s+মিডওয়াইফারি(?=\s+অধিদপ্তর)/gu, "নার্সিং ও মিডওয়াইফারি"],
+  [/\((পিএমআইএস)\s*,/gu, "($1),"],
+  [/(?<=[\u0980-\u09FF]),:/gu, ","],
 ];
 
 const BANGLA_DIGITS = "০১২৩৪৫৬৭৮৯";
@@ -113,36 +131,61 @@ function renumberLists(text: string): string {
       continue;
     }
     // One item can wrap onto the next line; the block only ends at a line that is not an item and
-    // not that single wrap. However, if a numbered line ending cleanly with `;`/`।` sits right
-    // above an unnumbered entry and the line after that resumes numbering (`curr + 2` or higher),
-    // the middle line is a list item whose leading number was clipped by OCR.
+    // not that single wrap. However, if 1..3 unnumbered entries sit between a list item (even one
+    // with a broken marker like "so,") and a resuming item whose number equals currVal + 1 + k,
+    // every one of those k lines is a list item whose leading number was clipped by OCR.
     const items = [start];
+    const firstItemMatch = isItem(lines[start]);
+    const itemVals = [firstItemMatch ? Number(toAscii(firstItemMatch[1])) : -1];
     let cursor = start;
     for (;;) {
       let next = cursor + 1;
       let wrapped = 0;
       const currMatch = isItem(lines[cursor]);
-      const currVal = currMatch ? Number(toAscii(currMatch[1])) : -1;
-      const endsComplete = /[;।]\s*$/.test(lines[cursor].trim());
-      const nextNext = cursor + 2 < lines.length ? isItem(lines[cursor + 2]) : null;
-      const nextNextVal = nextNext ? Number(toAscii(nextNext[1])) : -1;
-      const clippedNextNumber =
-        currVal >= 1 &&
-        endsComplete &&
-        next < lines.length &&
-        !isItem(lines[next]) &&
-        !isBrokenMarker(lines[next]) &&
-        lines[next].trim().length >= 8 &&
-        ((nextNext !== null && nextNextVal >= currVal + 2) ||
-          (cursor + 2 < lines.length && isBrokenMarker(lines[cursor + 2]) !== null));
-      if (!clippedNextNumber) {
-        while (next < lines.length && !isItem(lines[next]) && !isBrokenMarker(lines[next]) && lines[next].trim() && wrapped < 2) {
-          next += 1;
-          wrapped += 1;
+      const lastInferred = itemVals[itemVals.length - 1];
+      const currVal = currMatch ? Number(toAscii(currMatch[1])) : lastInferred;
+      let clippedGap = 0;
+      if (currVal >= 1) {
+        for (let k = 1; k <= 3 && cursor + k + 1 < lines.length; k += 1) {
+          const spanOk = Array.from({ length: k }, (_, idx) => lines[cursor + 1 + idx]).every(
+            (gapLine) =>
+              gapLine.trim().length >= 8 &&
+              !isItem(gapLine) &&
+              !isBrokenMarker(gapLine),
+          );
+          if (!spanOk) break;
+          const after = isItem(lines[cursor + 1 + k]);
+          const afterVal = after ? Number(toAscii(after[1])) : -1;
+          if (afterVal === currVal + 1 + k) {
+            clippedGap = k;
+            break;
+          }
+          if (k === 1) {
+            const endsComplete = /[;।]\s*$/.test(lines[cursor].trim());
+            if (endsComplete && (afterVal >= currVal + 2 || isBrokenMarker(lines[cursor + 2]) !== null)) {
+              clippedGap = 1;
+              break;
+            }
+          }
         }
       }
-      if (next >= lines.length || (!isItem(lines[next]) && !isBrokenMarker(lines[next]) && !clippedNextNumber)) break;
+      if (clippedGap > 0) {
+        for (let add = 1; add <= clippedGap; add += 1) {
+          items.push(cursor + add);
+          itemVals.push(currVal + add);
+        }
+        cursor = cursor + clippedGap;
+        continue;
+      }
+      while (next < lines.length && !isItem(lines[next]) && !isBrokenMarker(lines[next]) && lines[next].trim() && wrapped < 2) {
+        next += 1;
+        wrapped += 1;
+      }
+      if (next >= lines.length || (!isItem(lines[next]) && !isBrokenMarker(lines[next]))) break;
+      const nextMatch = isItem(lines[next]);
+      const nextVal = nextMatch ? Number(toAscii(nextMatch[1])) : currVal >= 1 ? currVal + 1 : -1;
       items.push(next);
+      itemVals.push(nextVal);
       cursor = next;
     }
     const end = items[items.length - 1] + 1;
@@ -166,7 +209,7 @@ function renumberLists(text: string): string {
               .replace(/^([০-৯0-9]+)\s*[।৷]{2,}/u, "$1।");
             lines[line] = /^[০-৯0-9]+\s*(?:[।.)]|\.)/.test(original)
               ? replaced
-              : replaced.replace(/^([০-৯0-9]+)\s*/, "$1। ");
+              : replaced.replace(/^([০-৯0-9]+)\s*[।.,)!\s]*/, `$1${firstDelim} `);
           } else {
             lines[line] = `${digits}${firstDelim} ${original}`;
           }
@@ -258,12 +301,19 @@ function stripLeaderTail(text: string): string {
  * and the Bengali ৪ — a glyph that looks like an 8 — is the usual Latin digit left in such a run.
  */
 function fixMixedDigitRuns(text: string): string {
-  return text.replace(/[0-9০-৯][0-9০-৯.,/:-]*[0-9০-৯]/g, (run) => {
-    if (!/[০-৯]/.test(run) || !/[0-9]/.test(run)) return run;
-    const latin = run.match(/[0-9]/g) ?? [];
-    const lone = latin.length === 1 ? latin[0] : "";
-    return run.replace(/[0-9]/g, (digit) => (lone === "8" && digit === "8" ? "৪" : BANGLA_DIGITS[Number(digit)]));
-  });
+  const fixedDigits = text
+    // Clean random Latin noise before a segmented Bengali registration/memo number ("AL~ ৪৫.০৩...").
+    .replace(/^(?:[A-Za-z]{1,4}[~.|¦:-]{0,2})\s+(?=[০-৯0-9]{2}[.,][০-৯0-9]{2})/gm, "নং- ")
+    .replace(/[0-9০-৯][0-9০-৯.,/:-]*[0-9০-৯]/g, (run) => {
+      if (!/[০-৯]/.test(run) || !/[0-9]/.test(run)) return run;
+      const latin = run.match(/[0-9]/g) ?? [];
+      const lone = latin.length === 1 ? latin[0] : "";
+      return run.replace(/[0-9]/g, (digit) => (lone === "8" && digit === "8" ? "৪" : BANGLA_DIGITS[Number(digit)]));
+    });
+  // Clean doubled separators inside long segmented registration numbers (",." -> ".") and trailing ",২৬-".
+  return fixedDigits
+    .replace(/(?<=[০-৯]{2})[.,]{2,}(?=[০-৯]{2})/g, ".")
+    .replace(/(?<=[০-৯]{3}),(?=[০-৯]{2}[-–—])/g, ".");
 }
 
 export function repairOcrText(text: string): string {
