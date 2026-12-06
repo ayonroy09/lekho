@@ -198,6 +198,17 @@ export function extractCopyableHints(lines: TextLine[]): CopyableHint[] {
     }
     flushPhrase();
 
+    // Also extract validated English/acronym tokens from merged row text when individual spans split mid-word.
+    for (const rawWord of trimmed.split(/\s+/)) {
+      const tok = rawWord.replace(/^[([{'"‘“]+|[)\]}'",;:.!?’”]+$/g, "");
+      if (!tok) continue;
+      if (/^[A-Z]{2,8}$/.test(tok) && !/^[ILVXC]+$/.test(tok)) {
+        push({ text: tok, x0: line.x0, x1: line.x1, y: line.y, size: line.size, kind: "acronym" });
+      } else if (tok.length >= 5 && ENGLISH_DICT.has(tok.toLowerCase())) {
+        push({ text: tok, x0: line.x0, x1: line.x1, y: line.y, size: line.size, kind: "english" });
+      }
+    }
+
     if (trimmed.length >= 4 && /[\p{L}\p{N}]/u.test(trimmed)) {
       push({ text: trimmed, x0: line.x0, x1: line.x1, y: line.y, size: line.size, kind: "band" });
     }

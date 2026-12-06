@@ -4,6 +4,7 @@ import { buildDocx } from "@/lib/conversion/docx";
 import { extractCopyableHints, type ExtractedPage, type TextLine } from "@/lib/conversion/extract";
 import { BENGALI_FONTS, getBengaliFont, loadBengaliFonts } from "@/lib/conversion/fonts";
 import { buildBlocks, type Block } from "@/lib/conversion/layout";
+import { estimateSkewAngle, mergeCopyableHints, mergeLines } from "@/lib/conversion/ocr";
 import { repairOcrText } from "@/lib/conversion/ocr-repair";
 import { normalizeUnicodeText, stripLeaders } from "@/lib/conversion/text";
 
@@ -170,5 +171,69 @@ describe("post-OCR repair & layout deduplication regressions", () => {
     expect(hints.some((h) => h.kind === "english" && h.text === "Personal Data Sheet")).toBe(true);
     expect(hints.some((h) => h.kind === "english" && h.text === "system")).toBe(true);
     expect(hints.some((h) => h.kind === "acronym" && h.text === "PDS")).toBe(true);
+  });
+
+  it("estimates page skew accurately for straight and tilted gray scans and normalizes Assamese র", () => {
+    const width = 400;
+    const height = 400;
+    const flat = new Uint8Array(width * height).fill(255);
+    const tilted = new Uint8Array(width * height).fill(255);
+    const slope = Math.tan((1.6 * Math.PI) / 180);
+    for (let line = 0; line < 8; line += 1) {
+      const yBase = 40 + line * 42;
+      for (let x = 30; x < 370; x += 1) {
+        if (x % 9 < 2) continue;
+        for (let dy = 0; dy < 5; dy += 1) {
+          flat[(yBase + dy) * width + x] = 20;
+          const yt = Math.round(yBase + dy + (x - width / 2) * slope);
+          if (yt >= 0 && yt < height) tilted[yt * width + x] = 20;
+        }
+      }
+    }
+    expect(estimateSkewAngle({ width, height, data: flat })).toBe(0);
+    const detected = estimateSkewAngle({ width, height, data: tilted });
+    expect(detected).toBeGreaterThan(1.1);
+    expect(detected).toBeLessThan(2.1);
+
+    expect(repairOcrText("বিষয়? তত্ত্বাবধায়ক ও নিৰীক্ষা ও তন্তাবধায়ক ও নিয়ন্তবকের")).toBe("বিষয়: তত্ত্বাবধায়ক ও নিরীক্ষা ও তত্ত্বাবধায়ক ও নিয়ন্ত্রকের");
+    expect(stripLeaders("২৬. নার্সিং সুপারভাইজার ৩৩৩০০")).toBe("২৬. নার্সিং সুপারভাইজার");
+    expect(repairOcrText("ই-মেইল-2.c%a-info@dgnm.gov.bd")).toBe("ই-মেইল: info@dgnm.gov.bd");
+    expect(repairOcrText("2.c=-info@dgnm.gov.bd")).toBe("ই-মেইল: info@dgnm.gov.bd");
+    expect(repairOcrText("২। PDS হালমগাগাদ সংক্রান্ত সকল তথ্য ও প্রয়োজন্য")).toBe("২। PDS হালনাগাদ সংক্রান্ত সকল তথ্য ও প্রয়োজনীয়");
+    expect(repairOcrText("ঢ109-এর তথ্য হালনাগাদ করার জন্য বিশেষভাবে নির্দেশ প্রদান করা হলো:")).toBe("PDS-এর তথ্য হালনাগাদ করার জন্য বিশেষভাবে নির্দেশ প্রদান করা হলো:");
+
+    const baseLine: TextLine = {
+      spans: [],
+      cells: [{ text: "১। PDS হালনাগাদ সংক্রান্ত সকল তথ্য ও প্রয়োজনীয় প্রমাণক স্পষ্ট ও পাঠযোগ্য PDF আকারে পাঠাতে হবে।", x0: 56, x1: 520 }],
+      text: "১। PDS হালনাগাদ সংক্রান্ত সকল তথ্য ও প্রয়োজনীয় প্রমাণক স্পষ্ট ও পাঠযোগ্য PDF আকারে পাঠাতে হবে।",
+      x0: 56,
+      x1: 520,
+      y: 400,
+      size: 11,
+      bold: false,
+      align: "left",
+    };
+    const dupFrag: TextLine = { ...baseLine, text: "PDS হালনাগাদ সংক্রান্ত সকল তথ্য ও প্রয়োজনীয়", y: 414 };
+    const mergedDedup = mergeLines([baseLine], [dupFrag]);
+    expect(mergedDedup).toHaveLength(1);
+
+    const distinctItem: TextLine = { ...baseLine, text: "১৩. সহকারী পরিচালক, জেনারেল হাসপাতাল/জেলা সদর হাসপাতাল,", y: 386 };
+    const distinctPair = mergeLines([
+      { ...baseLine, text: "১২. তত্ত্বাবধায়ক, জেনারেল হাসপাতাল/জেলা সদর হাসপাতাল", y: 400 },
+    ], [distinctItem]);
+    expect(distinctPair).toHaveLength(2);
+
+    const distinctBullets = mergeLines([
+      { ...baseLine, text: "• শিক্ষাগত যোগ্যতা হালনাগাদের জন্য: সার্টিফিকেটের কপি এবং বেসরকারি প্রতিষ্ঠান হতে উচ্চশিক্ষা গ্রহণের ক্ষেত্রে", y: 202, size: 12 },
+    ], [
+      { ...baseLine, text: "• প্রশিক্ষণের তথ্য হালনাগাদের জন্য: সংশ্লিষ্ট সার্টিফিকেটের কপি।", y: 174, size: 12 },
+    ]);
+    expect(distinctBullets).toHaveLength(2);
+
+    const footerPartial: TextLine = { ...baseLine, text: "ই-মেইল: info@dgnm.gov", y: 60 };
+    const fused = mergeCopyableHints([footerPartial], [
+      { kind: "email", text: "info@dgnm.gov.bd", x0: 360, x1: 510, y: 60, size: 10 },
+    ]);
+    expect(fused[0].text).toBe("ই-মেইল: info@dgnm.gov.bd");
   });
 });

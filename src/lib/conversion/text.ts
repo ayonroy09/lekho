@@ -91,8 +91,9 @@ export function stripLeaders(raw: string): string {
     .replace(/[ \t]{2,}/g, " ")
     .trim()
     // A dotted leader that OCR reads as repeated identical digits (e.g. 00000, 22222) or 2+ digits with multiple dashes,
-    // or a 4+ digit crumb followed by a short digit-dash tail ("সিভিল সার্জন অফিস, ১১১১২ ০--০").
+    // repeated short-digit clusters (e.g. "৩৩৩০০"), or a 4+ digit crumb followed by a short digit-dash tail.
     .replace(/[,:;\s–—-]*([০-৯0-9])\1{4,}[০-৯0-9\u0980-\u09FFa-z\s,;:.–—_\[\]()-]*$/u, "")
+    .replace(/(?<=[\u0980-\u09FF]{4,}[,.\s]+)(?:([০-৯0-9])\1{2,}[০-৯0-9]{1,8}|[০-৯0-9]{1,2}([০-৯0-9])\2{2,}[০-৯0-9]{0,5})$/u, "")
     .replace(/[,:;\s–—-]*[০-৯0-9]{2,}\s*[-\u2013\u2014:;,.]{2,}[০-৯0-9:;,.\s–—_\[\]()-]*$/u, "")
     .replace(/(?<=[\u0980-\u09FF][,\s]+)[০-৯0-9]{4,}\s+[০-৯0-9]{1,2}\s*[-\u2013\u2014]{1,3}\s*[০-৯0-9]{1,2}[০-৯0-9\s,;:.–—_\[\]()-]*$/u, "")
     // Fill-in blanks in a sentence or at end of line often OCR as zero-dash sequences ("০--০-২ ২২") or trailing "--১:".
