@@ -453,6 +453,18 @@ export async function extractPdf(
     const view = page.view as number[];
     const width = view[2] - view[0] || pageWidth;
     const height = view[3] - view[1] || pageHeight;
+    let hasRasterImage = false;
+    try {
+      const opList = await page.getOperatorList();
+      const imageOps = new Set<number>([
+        pdfjs.OPS.paintImageXObject,
+        pdfjs.OPS.paintInlineImageXObject,
+        pdfjs.OPS.paintImageMaskXObject,
+      ]);
+      hasRasterImage = opList.fnArray.some((op: number) => imageOps.has(op));
+    } catch {
+      hasRasterImage = false;
+    }
     const content = (await page.getTextContent()) as unknown as PdfTextContent;
     const spans = toSpans(content.items, content.styles);
     const legacy = pageIsLegacy(spans, sourceMode);
@@ -526,28 +538,46 @@ export async function extractPdf(
       }
     }
 
-    const text = normalizeUnicodeText(finalLines.map((line) => line.text).join("\n"));
-    const garbled = analyzed.quality === "garbled" || scoreBengali(text).garbled;
+    const SCANNER_WATERMARK =
+      /^\s*(?:cs\s+)?(?:scanned\s+(?:with|by)\s+)?(?:camscanner|adobe\s*scan|microsoft\s*lens|tap\s*scanner|genius\s*scan|clear\s*scan|tiny\s*scanner|fast\s*scanner|vflat|hp\s*smart)(?:\s+\S{0,8})?\s*$/i;
+    const withoutWatermarks = finalLines.filter((line) => !SCANNER_WATERMARK.test(line.text));
+    const sawWatermark = finalLines.length > withoutWatermarks.length;
+    const watermarkOnly = finalLines.length > 0 && withoutWatermarks.length === 0;
+    const rawWithoutWatermarks = normalizeUnicodeText(withoutWatermarks.map((line) => line.text).join("\n"));
+    const compactExtractLen = rawWithoutWatermarks.replace(/\s+/g, "").length;
+    const scanImageOnly =
+      watermarkOnly ||
+      ((hasRasterImage || sawWatermark) &&
+        withoutWatermarks.length <= 2 &&
+        compactExtractLen <= 40 &&
+        !/[\u0980-\u09FF]/.test(rawWithoutWatermarks) &&
+        !/@|www\./i.test(rawWithoutWatermarks));
+
+    const pageLines = scanImageOnly ? [] : withoutWatermarks;
+    const text = scanImageOnly ? "" : rawWithoutWatermarks;
+    const garbled = !scanImageOnly && (analyzed.quality === "garbled" || scoreBengali(text).garbled);
     const words = countWords(text);
-    const copyable = garbled && finalLines.length > 0 ? extractCopyableHints(finalLines) : undefined;
-    if (analyzed.source === "empty") {
+    const copyable = garbled && pageLines.length > 0 ? extractCopyableHints(pageLines) : undefined;
+    if (analyzed.source === "empty" || scanImageOnly) {
       warnings.push(`Page ${pageNumber} has no text layer; OCR is needed.`);
     }
-    const pageRepaired = repair || repairedMixedLine;
+    const pageRepaired = !scanImageOnly && (repair || repairedMixedLine);
 
     pages.push({
       number: pageNumber,
       width,
       height,
-      lines: garbled ? [] : finalLines,
+      lines: garbled ? [] : pageLines,
       text: garbled ? "" : text,
-      source: sourceMode === "unicode" ? "unicode" : pageRepaired ? "bijoy" : analyzed.source,
+      source: scanImageOnly ? "empty" : sourceMode === "unicode" ? "unicode" : pageRepaired ? "bijoy" : analyzed.source,
       quality: garbled ? "garbled" : text.length === 0 ? "empty" : pageRepaired ? "repaired" : analyzed.quality,
       note: garbled
         ? "লেখার স্তরটি অর্থহীন গ্লিফ — পাতাটি OCR দিয়ে আবার পড়া হবে"
-        : pageRepaired
-          ? "SutonnyMJ/ANSI গ্লিফ ইউনিকোডে মেরামত করা হয়েছে"
-          : analyzed.note,
+        : scanImageOnly
+          ? "কোনো লেখার স্তর নেই — স্ক্যান করা পাতা (OCR দরকার)"
+          : pageRepaired
+            ? "SutonnyMJ/ANSI গ্লিফ ইউনিকোডে মেরামত করা হয়েছে"
+            : analyzed.note,
       chars: garbled ? 0 : text.length,
       words: garbled ? 0 : words,
       left,

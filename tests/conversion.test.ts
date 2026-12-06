@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import JSZip from "jszip";
 import { convertPdf } from "@/lib/conversion";
 import { buildBlocks } from "@/lib/conversion/layout";
-import { extractCopyableHints, type TextLine } from "@/lib/conversion/extract";
-import { mergeCopyableHints, ocrAssetPath, SCAN_SCALE, toLines } from "@/lib/conversion/ocr";
+import { extractCopyableHints, extractPdf, type TextLine } from "@/lib/conversion/extract";
+import { findGapBands, holeLines, mergeCopyableHints, mergeLines, ocrAssetPath, SCAN_SCALE, toLines } from "@/lib/conversion/ocr";
 import { repairOcrText } from "@/lib/conversion/ocr-repair";
 
 const fixture = readFileSync("tests/fixtures/bangla-sample.pdf");
@@ -271,5 +271,151 @@ describe("a second reading of the same printed line", () => {
     expect(fixed).toContain("৩. সেবা তত্ত্বাবধায়ক/উপসেবা তত্ত্বাবধায়ক");
     expect(fixed).toContain("৪. প্রশাসনিক কর্মকর্তা (সকল), অফিসার ও কো-অর্ডিনেটর");
     expect(fixed).toContain("ই-মেইল: info@dgnm.gov.bd");
+  });
+
+  it("handles scanner-watermark scan PDFs, preserves memo gaps, recovers short list entries, and fixes health circular slips", async () => {
+    // Build a valid 1-page PDF containing only a CamScanner text watermark beside no readable prose.
+    const stream = "BT /F1 12 Tf 480 20 Td (CamScanner) Tj ET";
+    const objs = [
+      "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n",
+      "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n",
+      "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >> endobj\n",
+      "4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n",
+      `5 0 obj << /Length ${stream.length} >> stream\n${stream}\nendstream\nendobj\n`,
+    ];
+    let pdfText = "%PDF-1.4\n";
+    const offsets: number[] = [0];
+    for (const obj of objs) {
+      offsets.push(pdfText.length);
+      pdfText += obj;
+    }
+    const xrefPos = pdfText.length;
+    pdfText += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+    for (let i = 1; i <= objs.length; i += 1) {
+      pdfText += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
+    }
+    pdfText += `trailer << /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
+
+    const extracted = await extractPdf(new Uint8Array(Buffer.from(pdfText, "latin1")));
+    expect(extracted.pages[0]?.quality).toBe("empty");
+    expect(extracted.pages[0]?.source).toBe("empty");
+    expect(extracted.pages[0]?.text).toBe("");
+
+    const repaired = repairOcrText(
+      [
+        "TS: ১। মাতৃত্ককালীন ছুটি ও হালনাগাদপূুর্বক অতিরিক্ত দায়িত প্রদানে ইনস্টাক্টর",
+        ...Array.from({ length: 14 }, (_, i) => `${(i + 7).toString().replace(/\d/g, (d) => "০১২৩৪৫৬৭৮৯"[Number(d)])}. দপ্তর কর্মকাণ্ড;`),
+        "২৩. প্রশাসনিক কর্মকর্তা (সকল);",
+        "২৪. মহাপরিচালক মহোদয়ের ব্যক্তিগত কর্মকর্তা,",
+      ].join("\n"),
+    );
+    expect(repaired).toContain("সূত্র: ১।");
+    expect(repaired).toContain("মাতৃত্বকালীন");
+    expect(repaired).toContain("হালনাগাদপূর্বক");
+    expect(repaired).toContain("দায়িত্ব প্রদানে");
+    expect(repaired).toContain("ইনস্ট্রাক্টর");
+    expect(repaired).toContain("২৩. প্রশাসনিক কর্মকর্তা");
+    expect(repaired).toContain("২৪. মহাপরিচালক মহোদয়ের ব্যক্তিগত কর্মকর্তা");
+
+    const bulletLines: TextLine[] = [
+      line("• বদলি নীতিমালা অনুযায়ী অনলাইনে আবেদন করবেন।", 700),
+      line("নির্দিষ্ট ফর্মে আবেদন করতে হবে;", 672),
+      line("• একক বদলির ক্ষেত্রে তিন বছর অতিবাহিত", 650),
+      line("হওয়ার পর আবেদন করতে পারবেন;", 636),
+      line("• আবেদনকারীর ব্যাচ ও মেধাক্রম", 614),
+      line("পর্যালোচনাক্রমে পদায়ন করা হবে;", 600),
+    ];
+    const gaps = findGapBands(bulletLines, 842);
+    expect(gaps.some((g) => Math.round(g.above.y) === 700 && Math.round(g.below.y) === 672)).toBe(true);
+
+    const recoveredShort = holeLines(
+      {
+        top: 100,
+        height: 40,
+        above: line("২৪. মহাপরিচালক মহোদয়ের ব্যক্তিগত কর্মকর্তা,", 240),
+        below: line("২৬. অন্যান্য দপ্তর,", 200),
+      },
+      [line("২৫. জনাব", 220)],
+    );
+    expect(recoveredShort.map((item) => item.text)).toEqual(["২৫. জনাব"]);
+
+    const inlineNumListP4 = repairOcrText(
+      [
+        "১. বদলির আবেদন জমা দিতে হবে। অধিদপ্তর আবেদনগুলি",
+        "৩০ এপ্রিলের মধ্যে নিষ্পত্তি করবে।",
+        "২. স্থানীয় কর্তৃপক্ষ যাচাই করবেন।",
+        "৩. সাধারণত প্রথম সরকারি চাকরিতে আবেদন করতে পারবেন।",
+      ].join("\n"),
+    );
+    expect(inlineNumListP4).not.toContain("২. এপ্রিলের");
+    expect(inlineNumListP4).toContain("২. স্থানীয় কর্তৃপক্ষ");
+    expect(inlineNumListP4).toContain("৩. সাধারণত প্রথম");
+
+    const inlineNumListP5 = repairOcrText(
+      [
+        "১৪. আবেদনের ভিত্তিতে টিএ/ডিএ প্রাপ্য হবেন না।",
+        "১৫. পুনরায় আবেদন করা যাবে না। তবে আবেদন",
+        "০৬ (ছয়) মাসের মধ্যে নিষ্পত্তি না হলে আবেদন করা যাবে।",
+        "১৬. ওয়েবসাইটে প্রকাশিত আদেশ গণ্য হবে।",
+        "১৭. স্বামী-স্ত্রী উভয়ে আবেদন করতে পারবেন।",
+      ].join("\n"),
+    );
+    expect(inlineNumListP5).not.toContain("১৬. (ছয়)");
+    expect(inlineNumListP5).toContain("১৬. ওয়েবসাইটে");
+    expect(inlineNumListP5).toContain("১৭. স্বামী-স্ত্রী");
+
+    const letterheadPage = {
+      number: 1,
+      width: 595,
+      height: 842,
+      lines: [
+        {
+          spans: [{ text: "বাংলাদেশ সচিবালয়, ঢাকা Qe", x: 180, width: 320, y: 710, size: 10, bold: false }],
+          cells: [
+            { text: "বাংলাদেশ সচিবালয়, ঢাকা", x0: 180, x1: 310 },
+            { text: "Qe", x0: 470, x1: 500 },
+          ],
+          text: "বাংলাদেশ সচিবালয়, ঢাকা Qe",
+          x0: 180,
+          x1: 500,
+          y: 710,
+          size: 10,
+          bold: false,
+          align: "left" as const,
+        },
+        {
+          spans: [{ text: "www.hsd.gov.bd en Kad", x: 200, width: 300, y: 696, size: 10, bold: false }],
+          cells: [
+            { text: "www.hsd.gov.bd", x0: 200, x1: 300 },
+            { text: "en Kad", x0: 460, x1: 510 },
+          ],
+          text: "www.hsd.gov.bd en Kad",
+          x0: 200,
+          x1: 510,
+          y: 696,
+          size: 10,
+          bold: false,
+          align: "left" as const,
+        },
+      ],
+      text: "",
+      source: "ocr" as const,
+      quality: "clean" as const,
+      chars: 0,
+      words: 0,
+      left: 56,
+      right: 539,
+      confidence: 80,
+      tables: [],
+    };
+    expect(buildBlocks(letterheadPage as never).tables).toBe(0);
+
+    const ministry1 = "সচিব, স্বাস্থ্য সেবা বিভাগ, স্বাস্থ্য ও পরিবার কল্যাণ মন্ত্রণালয়, ঢাকা;";
+    const ministry2 = "সচিব, স্বাস্থ্য শিক্ষা ও পরিবার কল্যাণ বিভাগ, স্বাস্থ্য ও পরিবার কল্যাণ মন্ত্রণালয়, ঢাকা;";
+    const mergedMinistries = mergeLines(
+      [{ spans: [], cells: [], text: ministry2, x0: 60, x1: 480, y: 736, size: 10, bold: false, align: "left" }],
+      [{ spans: [], cells: [], text: ministry1, x0: 60, x1: 420, y: 751, size: 10, bold: false, align: "left" }],
+    );
+    expect(mergedMinistries.map((l) => l.text)).toEqual([ministry1, ministry2]);
   });
 });

@@ -31,7 +31,8 @@ const wordFixes: Array<[RegExp, string]> = [
   // Same page, same table: the P of PDS comes back as a Bengali চ/চুগ with a broken bracket.
   [/(?<!\p{L})[চপ]ু?গ?\s*['’]?\)\s*['’]?[39S]{1,2}(?!\p{N})/gu, "PDS"],
   [/(?<!\p{L})71735(?=-এর)/gu, "PDS"],
-  [/\bNID\s+(?:08[:.]?0|০৪[:.]?০)\b/gi, "NID Card"],
+  [/(?<!\p{L})(?:NID|সা)\s+(?:08[:.]?0|০৪[:.]?০)(?!\p{L})/giu, "NID Card"],
+  [/সংযুক্ত করতে হবে-\s*ঙ\s+(?=নাম)/gu, "সংযুক্ত করতে হবে-\n• "],
   [/এব["”']\s*9\s+ক্ষেত্রে/g, "এবং এ ক্ষেত্রে"],
   [/(?<!\p{L})জঞাতার্থে/gu, "জ্ঞাতার্থে"],
   [/(?<!\p{L})জাতার্থে/gu, "জ্ঞাতার্থে"],
@@ -46,7 +47,7 @@ const wordFixes: Array<[RegExp, string]> = [
   [/(?<!\p{L})একাপ্ত(?!\p{L})/gu, "একান্ত"],
   [/(?<!\p{L})বিডাগ(?!\p{L})/gu, "বিভাগ"],
   [/(?<!\p{L})সাটিফিকেট(?!\p{L})/gu, "সার্টিফিকেট"],
-  [/(?<!\p{L})ইন(?:স্ম|ন্ম)াক্টর(?!\p{L})/gu, "ইনস্ট্রাক্টর"],
+  [/(?<!\p{L})(?:ইন(?:স্ম|ন্ম)াক্টর|ইনস্টাক্টর)(?!\p{L})/gu, "ইনস্ট্রাক্টর"],
   [/(?<!\p{L})(?:ইনস্মাস্থর|ইনস্মাস্টর)(?=[।\s,;:-]|$)/gu, "ইনস্ট্রাক্টর"],
   [/(?<!\p{L})ইনচাজ(?=[।\s,;:-]|$)/gu, "ইনচার্জ"],
   [/(?<!\p{L})ইনন্টিটিউট(?!\p{L})/gu, "ইনস্টিটিউট"],
@@ -107,7 +108,50 @@ const wordFixes: Array<[RegExp, string]> = [
   [/(?<!\p{L})পতটি(?=[)\]}।\s,;:-]|$)/gu, "পত্রটি"],
   [/(?<!\p{L})নার্সিং\s+মিডওয়াইফারি(?=\s+অধিদপ্তর)/gu, "নার্সিং ও মিডওয়াইফারি"],
   [/\((পিএমআইএস)\s*,/gu, "($1),"],
+  [/(?<!\p{L})মাতৃত্ককালীন(?!\p{L})/gu, "মাতৃত্বকালীন"],
+  [/(?<!\p{L})দায়িত(?=\s+প্রদানে)/gu, "দায়িত্ব"],
+  [/[\u09C1\u09C2]{2}(?=\p{Script=Bengali})/gu, "\u09C2"],
+  [/(^|\n)\s*TS\s*[:;-]+\s*(?=[১-৯০-৯]\s*[।.)])/gm, "$1সূত্র: "],
   [/(?<=[\u0980-\u09FF]),:/gu, ","],
+  // Photocopy / CamScanner scans (2020/2025 circulars) merge thin counters in the same administrative roots.
+  [/(?<!\p{L})(?:গণগ্রঘাত্ত্রী|গণপ্রছাত্ত্রী|গণ্্রতাতত্রী|গণপ্রত্াতত্ী|গণপ্রজাতম্ী)(?!\p{L})/gu, "গণপ্রজাতন্ত্রী"],
+  [/(?<!\p{L})(?:মধ্্ণাগ্য|মধ্ুণাল্য|মন্্রণালয়|মল্ণালয়|ম্রণালয়|মন্রণালয়|ম্্রণালয়|মস্্রণালয়)(?=[।\s,;:-]|$)/gu, "মন্ত্রণালয়"],
+  [/(?<!\p{L})(?:বিদ্তাগ|বিভাগা)(?=[।\s,;:-]|$)/gu, "বিভাগ"],
+  [/(?<!\p{L})বিতাধীয়(?=\s+পরিচালক)/gu, "বিভাগীয়"],
+  [/(?<!\p{L})ডিত্তিতে(?!\p{L})/gu, "ভিত্তিতে"],
+  [/(?<!\p{L})সংক্রাপ্ত(?=[।\s,;:-]|$)/gu, "সংক্রান্ত"],
+  [/(?<!\p{L})পিঁডিএস(?=[।\s,;:-]|$)/gu, "পিডিএস"],
+  [/(?<!\p{L})হালনাগাদ[পপুূ]{1,2}র্বক(?!\p{L})/gu, "হালনাগাদপূর্বক"],
+  [/(?<!\p{L})(?:নার্মিং|নার্গিং|লাঙ্গিং|নাস্গিং|দা্িং|নার্িং|লার্গিং)(?=[।\s,;:-]|$)/gu, "নার্সিং"],
+  [/(?<!\p{L})(?:মিঙওয়াইফারি|মিদওয়াইফারি|মিতওয়াইফারি|গমিঙওয়াইফারি|সিডওয়াইফারি|গসিডওয়াইফারি|গিতওয়াইফারি|মিডওয়াটই্যারি|মিংওযইকাি)(?=[।\s,;:-]|$)/gu, "মিডওয়াইফারি"],
+  [/(?<!\p{L})(?:অধিদষ্তর|অবিদষ্তর|অমিদষ্তর|অবধিদষ্তর|জবিদষ্র়|অধিদ্দ্বর|অধিদপ্তয়)(?=[।\s,;:-]|$)/gu, "অধিদপ্তর"],
+  [/(?<!\p{L})(?:জবিদষ্র়ের|অধিদপ্তরেয্ন|অধিদপ্তরের)(?=[।\s,;:-]|$)/gu, "অধিদপ্তরের"],
+  [/(?<!\p{L})(?:অগাধিত্যার|অগ্রাধিফায়|অগ্রািফায়|অগাধিকার)(?=[।\s,;:-]|$)/gu, "অগ্রাধিকার"],
+  [/(?<!\p{L})পরিমার্ডন(?!\p{L})/gu, "পরিমার্জন"],
+  [/(?<!\p{L})(?:দুর্ণম|দুর্দম)(?=\s+এলাকা)/gu, "দুর্গম"],
+  [/(?<!\p{L})(?:সুপায়ভাইজার|সুপারভাইছায়|সুগারভাইছার|সুপায়তাইজার)(?=[।\s,/;:-]|$)/gu, "সুপারভাইজার"],
+  [/(?<!\p{L})(?:সুগারভাইছায়গণ|সুপায়ভাইছারগণ)(?!\p{L})/gu, "সুপারভাইজারগণ"],
+  [/(?<!\p{L})(?:পয়বততী|পরবতী)(?=\s+[০-৯0-9])/gu, "পরবর্তী"],
+  [/(?<!\p{L})আবেদনফারী(?=[।\s,;:-]|$)/gu, "আবেদনকারী"],
+  [/(?<!\p{L})আবেদনফারীর(?=[।\s,;:-]|$)/gu, "আবেদনকারীর"],
+  [/(?<!\p{L})(?:করত্েে|ফরত্েে|ফায়তে)(?=\s+পার)/gu, "করতে"],
+  [/\(\s*(?:050|0510|0570|০৫০|0S0)\s*\)/g, "(OSD)"],
+  [/\bwww\.\s*(?:lisd|isd)\.gov\.bd\b/gi, "www.hsd.gov.bd"],
+  [/\bwww\.denm\.gov\.bd\b/gi, "www.dgnm.gov.bd"],
+  [/(?<=হাসপাতাল)\]স্বাস্থ্য/g, "/স্বাস্থ্য"],
+  [/(?<=[\u0980-\u09FF][।;])\s+(?:[A-Za-z]{1,4}["”']?)\s*$/gm, ""],
+  [/^\s*(?:[I(\[{]?\s*CS\s*[)\]}]?\s*)?CamScanner\s*$/gim, ""],
+  [/(^|\n)([০-৯0-9]+[।.,]\s*)জনার(?=\s|$)/gm, "$1$2জনাব"],
+  [/(?<!\p{L})বাধ্য(?=\s+ও\s+পরিবার)/gu, "স্বাস্থ্য"],
+  [/(?<!\p{L})(?:সচিবাপয়|সচিবাপ্য|সটিবালয়|সচিবাণ্য)(?=[।\s,;:-]|$)/gu, "সচিবালয়"],
+  [/(?<!\p{L})স্বাধ্য(?=\s+সেবা)/gu, "স্বাস্থ্য"],
+  [/(?<!\p{L})বদপি(?=[।\s,/;:-]|$)/gu, "বদলি"],
+  [/(?<!\p{L})(?:গরিবায়|গরিরার)(?=\s+কল্যাণ)/gu, "পরিবার"],
+  [/(?<!\p{L})সিত্তিল(?=\s+সার্জন)/gu, "সিভিল"],
+  [/(?<!\p{L})তয়াবধায়ক(?=[।\s,;:-]|$)/gu, "তত্ত্বাবধায়ক"],
+  [/(?<!\p{L})(?:কাউলিল|কাউল্িল)(?=[।\s,;:-]|$)/gu, "কাউন্সিল"],
+  [/(?<!\p{L})(?:খ্রিন্টান্দ|খি”টাগ|খ্রিস্টান্দ|খ্রিস্টাগ|খ্রিন্টাগদ)(?=[।\s,;:-]|$)/gu, "খ্রিষ্টাব্দ"],
+  [/(?<!\p{L})যুগ্সচিব(?!\p{L})/gu, "যুগ্মসচিব"],
 ];
 
 const BANGLA_DIGITS = "০১২৩৪৫৬৭৮৯";
@@ -121,11 +165,17 @@ function renumberLists(text: string): string {
   const lines = text.split("\n");
   const toAscii = (digits: string) =>
     digits.replace(/[০-৯]/g, (digit) => String(BANGLA_DIGITS.indexOf(digit)));
-  const isItem = (line: string) => {
-    const match = /^([০-৯0-9]+)\s*(?:[।.),!:;]+)?\s+\S/.exec(line);
-    if (!match) return null;
-    const value = Number(toAscii(match[1]));
-    return value >= 1 && value <= 99 ? match : null;
+  const isItem = (line: string, expectedNext?: number) => {
+    const delimited = /^([০-৯0-9]+)\s*[।.),!:]+\s+\S/.exec(line);
+    if (delimited) {
+      const value = Number(toAscii(delimited[1]));
+      return value >= 1 && value <= 99 ? delimited : null;
+    }
+    if (expectedNext !== undefined) {
+      const bare = /^([০-৯0-9]+)\s+(?!\()\S/.exec(line);
+      if (bare && Number(toAscii(bare[1])) === expectedNext) return bare;
+    }
+    return null;
   };
   const isBrokenMarker = (line: string) => /^[a-zA-Z]{1,2}[।.),!]\s+\S/.exec(line);
   for (let start = 0; start < lines.length; ) {
@@ -153,7 +203,7 @@ function renumberLists(text: string): string {
           const spanOk = Array.from({ length: k }, (_, idx) => lines[cursor + 1 + idx]).every(
             (gapLine) =>
               gapLine.trim().length >= 8 &&
-              !isItem(gapLine) &&
+              !isItem(gapLine, currVal + 1) &&
               !isBrokenMarker(gapLine),
           );
           if (!spanOk) break;
@@ -180,12 +230,13 @@ function renumberLists(text: string): string {
         cursor = cursor + clippedGap;
         continue;
       }
-      while (next < lines.length && !isItem(lines[next]) && !isBrokenMarker(lines[next]) && lines[next].trim() && wrapped < 2) {
+      const expectNext = currVal >= 1 ? currVal + 1 : undefined;
+      while (next < lines.length && !isItem(lines[next], expectNext) && !isBrokenMarker(lines[next]) && lines[next].trim() && wrapped < 2) {
         next += 1;
         wrapped += 1;
       }
-      if (next >= lines.length || (!isItem(lines[next]) && !isBrokenMarker(lines[next]))) break;
-      const nextMatch = isItem(lines[next]);
+      if (next >= lines.length || (!isItem(lines[next], expectNext) && !isBrokenMarker(lines[next]))) break;
+      const nextMatch = isItem(lines[next], expectNext);
       const nextVal = nextMatch ? Number(toAscii(nextMatch[1])) : currVal >= 1 ? currVal + 1 : -1;
       items.push(next);
       itemVals.push(nextVal);
@@ -199,8 +250,17 @@ function renumberLists(text: string): string {
         return m ? Number(toAscii(m[1])) : -1;
       });
       const consecutive = numbers.every((value, index) => value >= 1 && (index === 0 || value === numbers[index - 1] + 1));
-      if (!consecutive && firstMatch) {
-        const first = numbers[0] >= 1 && numbers[0] <= 9 ? numbers[0] : 1;
+      const allStrictlyIncreasingSmallGaps =
+        items.length >= 8 &&
+        numbers[0] >= 1 &&
+        numbers.slice(0, 4).every((value, idx) => value >= 1 && (idx === 0 || value === numbers[idx - 1] + 1)) &&
+        numbers.every((value, idx) => value >= 1 && (idx === 0 || (value > numbers[idx - 1] && value - numbers[idx - 1] <= 4)));
+      if (!consecutive && !allStrictlyIncreasingSmallGaps && firstMatch) {
+        const continuationStart =
+          numbers[0] >= 10 &&
+          numbers[0] <= 99 &&
+          numbers.filter((n, idx) => n >= numbers[0] && Math.abs(n - (numbers[0] + idx)) <= 3).length >= Math.ceil(numbers.length / 2);
+        const first = numbers[0] >= 1 && (numbers[0] <= 9 || continuationStart) ? numbers[0] : 1;
         const firstDelim = /^[০-৯0-9]+\s*\./.test(lines[items[0]]) ? "." : "।";
         items.forEach((line, position) => {
           const digits = String(first + position).replace(/[0-9]/g, (digit) => BANGLA_DIGITS[Number(digit)]);

@@ -188,6 +188,12 @@ export function buildBlocks(page: ExtractedPage): { blocks: Block[]; tables: num
 
     const rows = run.map((lineIndex) => lines[lineIndex].cells.map((cell) => cell.text));
     const first = lines[run[0]];
+    const isLetterheadMarginFalseTable =
+      run.length === 2 &&
+      rows.some((r) => /^(?:www\.|https?:)/i.test(r[0].trim())) &&
+      first.y > page.height * 0.68 &&
+      rows.every((r) => r.slice(1).every((c) => !/@/.test(c) && (c.match(/[\u0980-\u09FF]/g)?.length ?? 0) < 2));
+    if (isLetterheadMarginFalseTable) continue;
     const starts = first.cells.map((cell) => cell.x0);
     const lastCell = first.cells[first.cells.length - 1];
     const spansPage = starts[0] - page.left <= 14;

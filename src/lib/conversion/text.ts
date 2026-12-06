@@ -79,11 +79,32 @@ function stripPdfDecorators(raw: string): string {
 }
 
 /**
+ * True when tokens form a dashed/dotted leader Bengali hallucination (6+ mostly 1–3 char tokens
+ * like "আশ পদ পদ পদ লও শেল আদ..." with zero 4+ letter Bengali words).
+ */
+export function isLeaderWordSoot(text: string): boolean {
+  const clean = text.replace(/^\s*[০-৯0-9]{1,2}\s*[।.),]\s*/, "").trim();
+  const tokens = clean.split(/\s+/).filter(Boolean);
+  if (tokens.length < 6) return false;
+  const longBangla = tokens.filter((t) => (t.match(/[\u0980-\u09FF]/g) ?? []).length >= 4).length;
+  if (longBangla > 0) return false;
+  const shortTokens = tokens.filter((t) => [...t.replace(/[,;।.:!?-]/g, "")].length <= 3).length;
+  return shortTokens / tokens.length >= 0.82;
+}
+
+/**
  * Dotted fill-in leaders ("........" or "-------") and the marks a printed rule leaves behind in
  * OCR output are not words. This runs on OCR lines, leaving real phone/memo numbers and uppercase
  * acronyms intact while dropping repeated-dot/dash OCR crumbs.
  */
 export function stripLeaders(raw: string): string {
+  const preserveRealMemoTail = (match: string): string => {
+    const cleanedBn = match.replace(/(.)\1{2,}|[এতশখ]{3,}/gu, "");
+    return /[\u0980-\u09FF]{4,}/.test(cleanedBn) || /[০-৯0-9]{2,}[.,][০-৯0-9]{2,}[.,][০-৯0-9]{2,}/.test(match)
+      ? match
+      : "";
+  };
+
   const text = raw
     .replace(/(?:\s*[-–—_+=~*•·.]{4,}\s*)+/g, " ")
     .replace(/^\s*[©®]\s*/g, "• ")
@@ -92,20 +113,20 @@ export function stripLeaders(raw: string): string {
     .trim()
     // A dotted leader that OCR reads as repeated identical digits (e.g. 00000, 22222) or 2+ digits with multiple dashes,
     // repeated short-digit clusters (e.g. "৩৩৩০০"), or a 4+ digit crumb followed by a short digit-dash tail.
-    .replace(/[,:;\s–—-]*([০-৯0-9])\1{4,}[০-৯0-9\u0980-\u09FFa-z\s,;:.–—_\[\]()-]*$/u, "")
+    .replace(/[,:;\s–—-]*([০-৯0-9])\1{4,}[০-৯0-9\u0980-\u09FFa-z\s,;:.–—_\[\]()-]*$/u, preserveRealMemoTail)
     .replace(/(?<=[\u0980-\u09FF]{4,}[,.\s]+)(?:([০-৯0-9])\1{2,}[০-৯0-9]{1,8}|[০-৯0-9]{1,2}([০-৯0-9])\2{2,}[০-৯0-9]{0,5})$/u, "")
-    .replace(/[,:;\s–—-]*[০-৯0-9]{2,}\s*[-\u2013\u2014:;,.]{2,}[০-৯0-9:;,.\s–—_\[\]()-]*$/u, "")
+    .replace(/[,:;\s–—-]*[০-৯0-9]{2,}\s*[-\u2013\u2014:;,.]{2,}[০-৯0-9:;,.\s–—_\[\]()-]*$/u, preserveRealMemoTail)
     .replace(/(?<=[\u0980-\u09FF][,\s]+)[০-৯0-9]{4,}\s+[০-৯0-9]{1,2}\s*[-\u2013\u2014]{1,3}\s*[০-৯0-9]{1,2}[০-৯0-9\s,;:.–—_\[\]()-]*$/u, "")
     // Fill-in blanks in a sentence or at end of line often OCR as zero-dash sequences ("০--০-২ ২২") or trailing "--১:".
     .replace(/(?:\s+|^)[০-৯0-9]{1,2}\s*[-\u2013\u2014]{1,3}\s*[০-৯0-9]{1,2}(?:[-\u2013\u2014.\s]+[০-৯0-9]{1,3}){1,3}(?=\s|$)/gu, " ")
     .replace(/(?<=\S)[,\s]*[-\u2013\u2014]{2,}[০-৯0-9]{1,3}[:;.]?$/u, "")
     // 3x uniform-block reads can emit a long run of hyphens/dots, mixed short digits-and-এ/ত ("---১--০এ৩এ তত তত..."), or 8+ leader digits after punctuation.
-    .replace(/(?<=\S)[,\s]*[-–—]{1,4}[০-৯0-9]{7,}[০-৯0-9\u0980-\u09FFa-z\s,;:.–—_\[\]()-]*$/u, "")
+    .replace(/(?<=\S)[,\s]*[-–—]{1,4}[০-৯0-9]{7,}[০-৯0-9\u0980-\u09FFa-z\s,;:.–—_\[\]()-]*$/u, preserveRealMemoTail)
     .replace(/(?<=\S)[,\s]*[-–—]{2,}[০-৯0-9\u0980-\u09FF\-–—]{1,8}\s+(?:[তএশখ]+\s*){2,}[০-৯0-9\u0980-\u09FFa-z\s,;:.–—_\[\]()-]*$/u, "")
-    .replace(/(?<=\S)\s+(?:[০-৯0-9]\s*){8,}[\u0980-\u09FF0-9০-৯\s,;:.–—_\[\]()-]*$/u, "")
-    .replace(/(?<=\S)[,\s]*[-–—]{3,}[০-৯0-9a-z\u0980-\u09FF\s,;:.–—_\[\]()-]{1,32}$/u, "")
-    // Long repeated leader character runs (4+ of ত/এ/শ/খ) optionally preceded by hyphens/digits, without eating real words.
-    .replace(/(?<=\S)[,\s\-–—০-৯0-9]*(?:[\u0980-\u09FF০-৯]{0,4}(?:([তএশখ])\1{3,}|(?:[তএশখ]{1,3}\s+){3,}))(?:[তএশখ]{1,4}|\s+[\u0980-\u09FF০-৯]{1,3}){0,4}[\s,;:.–—_\[\]()-]*(?=\s|$)/gu, "")
+    .replace(/(?<=\S)\s+(?:[০-৯0-9]\s*){8,}[\u0980-\u09FF0-9০-৯\s,;:.–—_\[\]()-]*$/u, preserveRealMemoTail)
+    .replace(/(?<=\S)[,\s]*[-–—]{3,}[০-৯0-9a-z\u0980-\u09FF\s,;:.–—_\[\]()-]{1,32}$/u, preserveRealMemoTail)
+    // Long repeated leader character runs (4+ of ত/এ/শ/খ) or multi-glyph wavy-line clusters (জজপতততজতজ) without eating real words.
+    .replace(/(?<=\S)[,\s\-–—০-৯0-9]*(?:[\u0980-\u09FF০-৯]{0,4}(?:([তএশখ])\1{3,}|(?:[তএশখ]{1,3}\s+){3,}|[তপজআভএশখ]{7,}))(?:[তপজআভএশখ]{1,4}|\s+[\u0980-\u09FF০-৯]{1,3}){0,4}[\s,;:.–—_\[\]()-]*(?=\s|$)/gu, "")
     // Repeating single/short Bengali leader glyphs mixed with spaces or single ASCII/Bengali digits ("এ এএতএ তততততত", "১১১০০০১৬১ এ০এ...").
     .replace(/(?<=[\u0980-\u09FF][,\s]+)([০-৯]{3,}[\u0980-\u09FF০-৯\s\[\]()]{4,}|(?:[\u0980-\u09FF]{1,2}\s+){3,}[\u0980-\u09FF\s,;.]*)$/u, "")
     // A leader re-read again and again as one short token ("তত তত তত", "eee ee eee") is the same
@@ -143,6 +164,13 @@ export function stripLeaders(raw: string): string {
       .trim();
     if (next === cleaned) break;
     cleaned = next;
+  }
+  if (isLeaderWordSoot(cleaned) && !/^\s*[০-৯0-9]{1,2}\s*[।.),]\s*/.test(cleaned)) {
+    return "";
+  }
+  const splitTail = /(?<=[\u0980-\u09FF]{4,}[,;।:]?)\s+((?:[^\s]{1,4}\s+){5,}[^\s]{1,4})\s*$/u.exec(cleaned);
+  if (splitTail && isLeaderWordSoot(splitTail[1])) {
+    return cleaned.slice(0, splitTail.index).trimEnd();
   }
   return cleaned;
 }
